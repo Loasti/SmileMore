@@ -7,8 +7,9 @@
  * letterboxing around it.
  *
  * Current pass: the room, the perspective floor, a draggable character,
- * depth-based scaling, and autonomous walking with the supplied walk
- * animations. Needs and drop zones come in a later pass.
+ * depth-based scaling, autonomous walking, and five drag-to-use targets
+ * with hover outlines, Use animations, and a placeholder timer.
+ * Needs and need meters come in a later pass.
  */
 
 const SCENE_W = 3000;
@@ -34,6 +35,10 @@ const WALK_H = 300;
 const WALK_FRAME_COUNT = 8;
 const WALK_FRAME_MS = 200;
 
+// Placeholder duration for a completed use action.
+const USE_DURATION_MS = 5000;
+const USE_FRAME_MS = 200;
+
 // The room's diagonal floor lines meet here. The floor sides point at this
 // point, and character size follows distance from it.
 const FLOOR_VP = { x: 1610, y: 218 };
@@ -52,6 +57,115 @@ const FLOOR = {
 
 // Feet position in the middle of the room (the Socializing spot).
 const HOME_FEET = { x: 1540, y: 1130 };
+
+// Draggable drop targets. Each polygon is also the outline shown on hover.
+// The crop rectangles point into the cropped use-animation sheets.
+const ZONES = [
+  {
+    id: "tub",
+    label: "Bathing",
+    poly: [
+      { x: 1120, y: 530 },
+      { x: 1380, y: 545 },
+      { x: 1400, y: 790 },
+      { x: 1100, y: 780 },
+    ],
+    use: {
+      path: "Assets/Background/UseSheets/TubUseSheet.png",
+      sx: 1190,
+      sy: 520,
+      w: 140,
+      h: 130,
+      frames: 2,
+      image: null,
+    },
+  },
+  {
+    id: "toilet",
+    label: "Using the toilet",
+    poly: [
+      { x: 1640, y: 445 },
+      { x: 1880, y: 460 },
+      { x: 1890, y: 700 },
+      { x: 1680, y: 710 },
+    ],
+    use: {
+      path: "Assets/Background/UseSheets/ToiletUseSheet.png",
+      sx: 1660,
+      sy: 450,
+      w: 210,
+      h: 240,
+      frames: 2,
+      image: null,
+    },
+  },
+  {
+    id: "kitchen",
+    label: "Cooking",
+    poly: [
+      { x: 20, y: 620 },
+      { x: 880, y: 630 },
+      { x: 880, y: 1020 },
+      { x: 20, y: 1020 },
+    ],
+    use: {
+      path: "Assets/Background/UseSheets/KitchenUseSheet.png",
+      sx: 30,
+      sy: 710,
+      w: 240,
+      h: 300,
+      frames: 1,
+      image: null,
+    },
+  },
+  {
+    id: "couch",
+    label: "Having fun",
+    poly: [
+      { x: 2450, y: 1030 },
+      { x: 2990, y: 1030 },
+      { x: 2990, y: 1680 },
+      { x: 2470, y: 1680 },
+    ],
+    use: {
+      path: "Assets/Background/UseSheets/CouchUseSheet.png",
+      sx: 2450,
+      sy: 1030,
+      w: 550,
+      h: 510,
+      frames: 2,
+      image: null,
+    },
+  },
+  {
+    id: "bed",
+    label: "Sleeping",
+    poly: [
+      { x: 880, y: 1600 },
+      { x: 2150, y: 1600 },
+      { x: 2170, y: 1990 },
+      { x: 900, y: 1990 },
+    ],
+    use: {
+      path: "Assets/Background/UseSheets/BedUseSheet.png",
+      sx: 1010,
+      sy: 1760,
+      w: 170,
+      h: 190,
+      frames: 2,
+      image: null,
+    },
+  },
+];
+
+for (const zone of ZONES) {
+  const bounds = polygonBounds(zone.poly);
+  zone.bounds = bounds;
+  zone.center = {
+    x: (bounds.left + bounds.right) / 2,
+    y: (bounds.top + bounds.bottom) / 2,
+  };
+}
 
 const WALK_SPEED = 235; // scene px/sec at the home depth
 const IDLE_MIN_MS = 900;
@@ -81,6 +195,8 @@ const character = {
 const view = { scale: 1, x: 0, y: 0 };
 let dragging = false;
 let grabOffset = { x: 0, y: 0 };
+let hoveredZone = null;
+let useAction = null;
 
 let loadState = "loading"; // "loading" | "ready" | "error"
 let loadError = "";
@@ -102,12 +218,28 @@ async function setup() {
   window.addEventListener("blur", stopDragging);
 
   try {
-    const [bg, idleHead, idleBody, walkHead, walkBody] = await Promise.all([
+    const [
+      bg,
+      idleHead,
+      idleBody,
+      walkHead,
+      walkBody,
+      tubUse,
+      toiletUse,
+      kitchenUse,
+      couchUse,
+      bedUse,
+    ] = await Promise.all([
       loadImage("Assets/Background/Background.gif"),
       loadImage("Assets/Character/Idle/HeadIdle.gif"),
       loadImage("Assets/Character/Idle/BodyIdle.gif"),
       loadImage("Assets/Character/Walking/HeadWalkingSheet.png"),
       loadImage("Assets/Character/Walking/BodyWalkingSheet.png"),
+      loadImage("Assets/Background/UseSheets/TubUseSheet.png"),
+      loadImage("Assets/Background/UseSheets/ToiletUseSheet.png"),
+      loadImage("Assets/Background/UseSheets/KitchenUseSheet.png"),
+      loadImage("Assets/Background/UseSheets/CouchUseSheet.png"),
+      loadImage("Assets/Background/UseSheets/BedUseSheet.png"),
     ]);
 
     backgroundImg = bg;
@@ -115,6 +247,12 @@ async function setup() {
     idleBodyImg = idleBody;
     walkHeadImg = walkHead;
     walkBodyImg = walkBody;
+
+    // Same order as ZONES: tub, toilet, kitchen, couch, bed.
+    const useImages = [tubUse, toiletUse, kitchenUse, couchUse, bedUse];
+    ZONES.forEach((zone, index) => {
+      zone.use.image = useImages[index];
+    });
 
     loadState = "ready";
     character.nextDecisionAt = millis() + 900;
@@ -138,6 +276,7 @@ function draw() {
     return;
   }
 
+  updateUse();
   updateCharacter();
 
   push();
@@ -145,9 +284,22 @@ function draw() {
   scale(view.scale);
 
   image(backgroundImg, 0, 0, SCENE_W, SCENE_H);
-  drawCharacter();
+
+  if (dragging && hoveredZone) {
+    drawZoneHighlight(hoveredZone);
+  }
+
+  if (useAction) {
+    drawUseOverlay(useAction);
+  } else {
+    drawCharacter();
+  }
 
   pop();
+
+  if (useAction) {
+    drawUseTimer(useAction);
+  }
 }
 
 // --- Floor and depth ---------------------------------------------------
@@ -185,10 +337,222 @@ function randomFloorPoint() {
   };
 }
 
+// --- Target zones and use actions --------------------------------------
+
+function polygonBounds(poly) {
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+
+  for (const point of poly) {
+    if (point.x < left) left = point.x;
+    if (point.x > right) right = point.x;
+    if (point.y < top) top = point.y;
+    if (point.y > bottom) bottom = point.y;
+  }
+
+  return { left, right, top, bottom };
+}
+
+function projectPolygon(poly, axis) {
+  let min = Infinity;
+  let max = -Infinity;
+
+  for (const point of poly) {
+    const projection = point.x * axis.x + point.y * axis.y;
+    if (projection < min) min = projection;
+    if (projection > max) max = projection;
+  }
+
+  return { min, max };
+}
+
+/** Separating-axis test for two convex polygons. */
+function hasSeparatingAxis(a, b) {
+  for (let i = 0; i < a.length; i++) {
+    const p1 = a[i];
+    const p2 = a[(i + 1) % a.length];
+    const axis = { x: -(p2.y - p1.y), y: p2.x - p1.x };
+    const rangeA = projectPolygon(a, axis);
+    const rangeB = projectPolygon(b, axis);
+
+    if (rangeA.max < rangeB.min || rangeB.max < rangeA.min) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function polygonsOverlap(a, b) {
+  return !hasSeparatingAxis(a, b) && !hasSeparatingAxis(b, a);
+}
+
+function spritePolygon() {
+  const bounds = spriteBounds();
+  return [
+    { x: bounds.left, y: bounds.top },
+    { x: bounds.right, y: bounds.top },
+    { x: bounds.right, y: bounds.bottom },
+    { x: bounds.left, y: bounds.bottom },
+  ];
+}
+
+function findHoveredZone() {
+  const sprite = spritePolygon();
+  const bounds = spriteBounds();
+  const centerX = (bounds.left + bounds.right) / 2;
+  const centerY = (bounds.top + bounds.bottom) / 2;
+
+  let best = null;
+  let bestDistance = Infinity;
+
+  for (const zone of ZONES) {
+    if (!polygonsOverlap(sprite, zone.poly)) continue;
+
+    const distance = Math.hypot(
+      zone.center.x - centerX,
+      zone.center.y - centerY,
+    );
+    if (distance < bestDistance) {
+      best = zone;
+      bestDistance = distance;
+    }
+  }
+
+  return best;
+}
+
+function drawZoneHighlight(zone) {
+  const pulse = 0.5 + 0.5 * Math.sin(millis() / 170);
+
+  push();
+  noFill();
+  strokeJoin(ROUND);
+  strokeCap(ROUND);
+
+  // Soft outer glow.
+  strokeWeight(12 / view.scale);
+  stroke(255, 214, 64, 45 + pulse * 55);
+  beginShape();
+  for (const point of zone.poly) vertex(point.x, point.y);
+  endShape(CLOSE);
+
+  // Bright inner line.
+  strokeWeight(3 / view.scale);
+  stroke(255, 244, 190, 210 + pulse * 45);
+  beginShape();
+  for (const point of zone.poly) vertex(point.x, point.y);
+  endShape(CLOSE);
+
+  pop();
+}
+
+function startUse(zone) {
+  if (character.walking) stopWalking();
+
+  character.walking = false;
+  character.target = null;
+  useAction = { zone, startedAt: millis() };
+  hoveredZone = null;
+  dragging = false;
+  cursor("default");
+}
+
+function updateUse() {
+  if (!useAction) return;
+  if (millis() - useAction.startedAt < USE_DURATION_MS) return;
+
+  useAction = null;
+  hoveredZone = null;
+
+  character.x = HOME_FEET.x;
+  character.y = HOME_FEET.y;
+  character.walking = false;
+  character.target = null;
+  character.walkFrame = 0;
+  character.walkTime = 0;
+  character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+
+  cursor("default");
+}
+
+function drawUseOverlay(action) {
+  const use = action.zone.use;
+  if (!use.image) return;
+
+  const elapsed = millis() - action.startedAt;
+  const frame =
+    use.frames > 1 ? Math.floor(elapsed / USE_FRAME_MS) % use.frames : 0;
+
+  image(
+    use.image,
+    use.sx,
+    use.sy,
+    use.w,
+    use.h,
+    frame * use.w,
+    0,
+    use.w,
+    use.h,
+  );
+}
+
+function drawUseTimer(action) {
+  const zone = action.zone;
+  const elapsed = Math.min(USE_DURATION_MS, millis() - action.startedAt);
+  const remaining = Math.max(0, 1 - elapsed / USE_DURATION_MS);
+
+  const barW = Math.min(300, width * 0.68);
+  const barH = 14;
+  const anchorX =
+    view.x + ((zone.bounds.left + zone.bounds.right) / 2) * view.scale;
+  const anchorY = view.y + zone.bounds.top * view.scale;
+  const barX = constrain(anchorX, barW / 2 + 12, width - barW / 2 - 12);
+  const barY = Math.max(64, anchorY - 38);
+
+  push();
+  rectMode(CORNER);
+  textAlign(CENTER, CENTER);
+
+  textSize(13);
+  const labelW = textWidth(zone.label) + 20;
+  noStroke();
+  fill(0, 0, 0, 175);
+  rect(barX - labelW / 2, barY - 30, labelW, 21, 7);
+  fill(255);
+  text(zone.label, barX, barY - 19.5);
+
+  noStroke();
+  fill(0, 0, 0, 175);
+  rect(barX - barW / 2, barY, barW, barH, 7);
+
+  noFill();
+  stroke(255, 255, 255, 150);
+  strokeWeight(1);
+  rect(barX - barW / 2, barY, barW, barH, 7);
+
+  noStroke();
+  fill(255, 214, 64);
+  const fillW = (barW - 4) * remaining;
+  if (fillW > 1) {
+    rect(
+      barX - barW / 2 + 2,
+      barY + 2,
+      fillW,
+      barH - 4,
+      Math.min(5, fillW / 2),
+    );
+  }
+
+  pop();
+}
+
 // --- Character ---------------------------------------------------------
 
 function updateCharacter() {
-  if (dragging) return;
+  if (dragging || useAction) return;
 
   if (character.walking) {
     const dx = character.target.x - character.x;
@@ -372,7 +736,7 @@ function hitCharacter(sceneX, sceneY) {
 }
 
 function mousePressed() {
-  if (loadState !== "ready" || dragging) return true;
+  if (loadState !== "ready" || dragging || useAction) return true;
 
   const pointer = pointerInScene();
   if (!hitCharacter(pointer.x, pointer.y)) return true;
@@ -382,12 +746,13 @@ function mousePressed() {
   dragging = true;
   grabOffset.x = pointer.x - character.x;
   grabOffset.y = pointer.y - character.y;
+  hoveredZone = findHoveredZone();
   cursor("grabbing");
   return false;
 }
 
 function mouseDragged() {
-  if (!dragging) return true;
+  if (!dragging || useAction) return true;
 
   const pointer = pointerInScene();
   const scale = depthScaleAt(pointer.y - grabOffset.y);
@@ -404,14 +769,26 @@ function mouseDragged() {
     SCENE_W - halfWidth,
   );
 
+  hoveredZone = findHoveredZone();
+
   return false;
 }
 
 function mouseReleased() {
+  if (useAction) return true;
   if (!dragging) return true;
 
+  const zone = findHoveredZone();
+
   dragging = false;
+  hoveredZone = null;
   updateCursor();
+
+  if (zone) {
+    startUse(zone);
+    return false;
+  }
+
   character.nextDecisionAt = millis() + random(600, 1400);
   return false;
 }
@@ -419,6 +796,7 @@ function mouseReleased() {
 function stopDragging() {
   if (!dragging) return;
   dragging = false;
+  hoveredZone = null;
   cursor("default");
   character.nextDecisionAt = millis() + random(600, 1400);
 }
@@ -428,6 +806,11 @@ function mouseMoved() {
 }
 
 function updateCursor() {
+  if (useAction) {
+    cursor("default");
+    return;
+  }
+
   if (dragging) {
     cursor("grabbing");
     return;
