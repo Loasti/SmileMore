@@ -326,7 +326,7 @@ const TAP_MOVE_THRESHOLD = 10;
 const SOCIAL_RADIUS = 260; // scene px
 const SOCIAL_TALK_MS = 6000;
 const SOCIAL_COOLDOWN_MS = 10000;
-const SOCIAL_GAIN = 10;
+const SOCIAL_GAIN = 20;
 const SOCIAL_TURN_MS = 3000;
 const SOCIAL_BUBBLE = {
   path: "Assets/Character/SocializingSheet.png",
@@ -338,7 +338,7 @@ const SOCIAL_BUBBLE = {
 };
 const FUN_RATE = 4; // points per second on the couch
 const DUP_THRESHOLD = 75;
-const DUP_TIME_MS = 60000;
+const DUP_TIME_MS = 30000;
 const MAX_CHARACTERS = 100;
 
 const SAVE_KEY = "smileMore.save.v1";
