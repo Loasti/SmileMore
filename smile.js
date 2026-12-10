@@ -73,7 +73,7 @@ const HEAD_MOODS = [
 const DEAD_PATH = "Assets/Character/Dead.gif";
 const DEAD = { sx: 1400, sy: 1020, sw: 400, sh: 110 };
 
-const DECAY_PER_SECOND = 0.25;
+const DECAY_PER_SECOND = 0.75;
 const DEATH_TIME_MS = 30000;
 const DEATH_THRESHOLD = 5;
 
@@ -1995,7 +1995,12 @@ function activityConfigFor(character, zone) {
 }
 
 function startActivity(character, zone) {
-  if (!zone || zone.occupant || character.activity) return false;
+  if (!zone || character.activity) return false;
+
+  if (zone.occupant) {
+    if (zone.id !== "couch" || zone.occupant === character) return false;
+    completeActivity(zone);
+  }
 
   const config = activityConfigFor(character, zone);
   if (!config) return false;
