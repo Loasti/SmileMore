@@ -25,10 +25,327 @@
         -webkit-user-select: none;
         -webkit-touch-callout: none;
       }
+
+      :root {
+        --ui-text: #eaf2ff;
+        --ui-muted: #9db4d6;
+        --ui-accent: #ffd93d;
+        --ui-bg: rgba(10, 14, 22, 0.9);
+        --ui-border: rgba(255, 255, 255, 0.14);
+      }
+
+      .needs-panel {
+        position: fixed;
+        left: max(16px, env(safe-area-inset-left));
+        bottom: max(16px, env(safe-area-inset-bottom));
+        z-index: 20;
+        width: min(360px, calc(100vw - 100px));
+        max-height: calc(100vh - 110px);
+        overflow-y: auto;
+        box-sizing: border-box;
+        padding: 4px;
+        color: var(--ui-text);
+        background: var(--ui-bg);
+        border: 1px solid var(--ui-border);
+        border-radius: 14px;
+        box-shadow: 0 18px 42px rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(12px) scale(0.98);
+        transform-origin: bottom left;
+        pointer-events: none;
+        transition:
+          opacity 0.16s ease,
+          transform 0.18s ease,
+          visibility 0s linear 0.18s;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .needs-panel.is-open {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+        pointer-events: auto;
+        transition-delay: 0s;
+      }
+
+      .needs-panel__header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 9px 10px 8px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+      }
+
+      .needs-panel__heading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        color: #fff;
+        font-size: 12px;
+        font-weight: 800;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+
+      .needs-panel__face {
+        width: 22px;
+        height: 22px;
+        flex: none;
+      }
+
+      .needs-panel__close {
+        width: 26px;
+        height: 26px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: transparent;
+        color: var(--ui-muted);
+        font: inherit;
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+      }
+
+      .needs-panel__close:hover {
+        color: #fff;
+        background: rgba(255, 255, 255, 0.08);
+      }
+
+      .needs-panel__close:focus-visible {
+        outline: 2px solid var(--ui-accent);
+        outline-offset: 2px;
+      }
+
+      .needs-panel__grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 7px;
+        padding: 9px 10px 10px;
+      }
+
+      .need {
+        min-width: 0;
+        padding: 7px 8px 8px;
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.055);
+      }
+
+      .need__label {
+        margin-bottom: 5px;
+        color: #9dc4ff;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        white-space: nowrap;
+      }
+
+      .need__bar {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .need__icon {
+        flex: none;
+        width: 22px;
+        height: 22px;
+        display: grid;
+        place-items: center;
+        border: 1px solid var(--need-color);
+        border-radius: 50%;
+        background: rgba(0, 0, 0, 0.38);
+        color: var(--need-color);
+      }
+
+      .need__icon svg {
+        width: 14px;
+        height: 14px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 1.7;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .need__track {
+        flex: 1;
+        height: 12px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 999px;
+        background: rgba(0, 0, 0, 0.55);
+      }
+
+      .need__fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--need-color);
+        transition: width 0.25s ease;
+      }
+
+      .needs-panel::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .needs-panel::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.2);
+      }
+
+      .fullscreen-button {
+        position: fixed;
+        right: max(16px, env(safe-area-inset-right));
+        bottom: max(16px, env(safe-area-inset-bottom));
+        z-index: 21;
+        width: 52px;
+        height: 52px;
+        padding: 0;
+        display: grid;
+        place-items: center;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 14px;
+        background: rgba(10, 14, 22, 0.82);
+        color: #fff;
+        cursor: pointer;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        touch-action: manipulation;
+        transition:
+          color 0.15s ease,
+          border-color 0.15s ease,
+          transform 0.15s ease,
+          background 0.15s ease;
+      }
+
+      .fullscreen-button:hover {
+        color: var(--ui-accent);
+        border-color: rgba(255, 217, 61, 0.8);
+        background: rgba(10, 14, 22, 0.92);
+      }
+
+      .fullscreen-button:active {
+        transform: scale(0.96);
+      }
+
+      .fullscreen-button:focus-visible {
+        outline: 2px solid var(--ui-accent);
+        outline-offset: 3px;
+      }
+
+      .fullscreen-button__icon {
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+
+      .fullscreen-button__compress {
+        display: none;
+      }
+
+      .fullscreen-button.is-fullscreen .fullscreen-button__expand {
+        display: none;
+      }
+
+      .fullscreen-button.is-fullscreen .fullscreen-button__compress {
+        display: block;
+      }
+
+      .fullscreen-button.is-unsupported {
+        display: none;
+      }
+
+      @media (max-width: 700px) {
+        .needs-panel {
+          width: min(300px, calc(100vw - 96px));
+        }
+
+        .needs-panel__grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-height: 520px) {
+        .needs-panel {
+          max-height: calc(100vh - 92px);
+        }
+      }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/p5@2.3.0/lib/p5.min.js"></script>
   </head>
   <body>
+    <div
+      id="needs-panel"
+      class="needs-panel"
+      role="dialog"
+      aria-label="Character needs"
+      aria-hidden="true"
+    >
+      <div class="needs-panel__header">
+        <div class="needs-panel__heading">
+          <svg class="needs-panel__face" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" fill="#ffd93d" />
+            <circle cx="8.4" cy="9.8" r="1.2" fill="#141414" />
+            <circle cx="15.6" cy="9.8" r="1.2" fill="#141414" />
+            <path
+              d="M7.4 14.2c1.3 2 3 3 4.6 3s3.3-1 4.6-3"
+              fill="none"
+              stroke="#141414"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            />
+          </svg>
+          <span>Needs</span>
+        </div>
+        <button
+          id="needs-close"
+          class="needs-panel__close"
+          type="button"
+          aria-label="Close needs"
+        >
+          ×
+        </button>
+      </div>
+      <div id="needs-grid" class="needs-panel__grid"></div>
+    </div>
+
+    <button
+      id="fullscreen-button"
+      class="fullscreen-button"
+      type="button"
+      aria-label="Enter fullscreen"
+      title="Enter fullscreen"
+    >
+      <svg
+        class="fullscreen-button__icon fullscreen-button__expand"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5" />
+      </svg>
+      <svg
+        class="fullscreen-button__icon fullscreen-button__compress"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
+        <path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5" />
+      </svg>
+    </button>
+
     <script src="smile.js"></script>
   </body>
 </html>

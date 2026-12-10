@@ -1,15 +1,13 @@
 /**
  * Smile More — game groundwork
  *
- * The room, character head, and character body are authored on the same
- * 3000 x 2000 canvas. Gameplay is therefore positioned in "scene pixels",
- * and the whole scene is scaled down to fit the browser window with black
- * letterboxing around it.
+ * The room, character layers, and use animations are authored on the same
+ * 3000 x 2000 canvas. Gameplay is positioned in "scene pixels", and the
+ * scene is scaled down to fit the window with black letterboxing.
  *
- * Current pass: the room, the perspective floor, a draggable character,
- * depth-based scaling, autonomous walking, and five drag-to-use targets
- * with hover outlines, Use animations, and a placeholder timer.
- * Needs and need meters come in a later pass.
+ * Current pass: multiple characters, per-character needs, progressive
+ * activities, character duplication, a persistent needs panel, and a
+ * fullscreen control.
  */
 
 const SCENE_W = 3000;
@@ -26,18 +24,15 @@ const HEAD_IDLE = { sx: 1440, sy: 840, sw: 190, sh: 170 };
 const BODY_IDLE = { sx: 1430, sy: 1010, sw: 220, sh: 120 };
 const IDLE_H = 290;
 
-// Walk frame sizes inside the cropped walk sheets.
 const HEAD_WALK = { sw: 190, sh: 180 };
 const BODY_WALK = { sw: 220, sh: 130 };
 const WALK_H = 300;
 
-// The walk sheets are cropped from the supplied GIFs: 8 frames, 200 ms each.
 const WALK_FRAME_COUNT = 8;
 const WALK_FRAME_MS = 200;
 
-// Placeholder duration for a completed use action.
-const USE_DURATION_MS = 5000;
 const USE_FRAME_MS = 200;
+const USE_DURATION_MS = 5000;
 
 // The room's diagonal floor lines meet here. The floor sides point at this
 // point, and character size follows distance from it.
@@ -45,7 +40,7 @@ const FLOOR_VP = { x: 1610, y: 218 };
 
 // The open floor is a trapezoid whose sides follow the room's actual
 // diagonals. The back edge sits just below the bathroom step, and the front
-// edge stays above the table.
+// edge stays above the bed.
 const FLOOR = {
   backY: 880,
   frontY: 1580,
@@ -55,15 +50,15 @@ const FLOOR = {
   frontRight: 2454,
 };
 
-// Feet position in the middle of the room (the Socializing spot).
+// Feet position in the middle of the room.
 const HOME_FEET = { x: 1540, y: 1130 };
 
 // Draggable drop targets. Each polygon is also the outline shown on hover.
-// The crop rectangles point into the cropped use-animation sheets.
 const ZONES = [
   {
     id: "tub",
     label: "Bathing",
+    needId: "hygiene",
     poly: [
       { x: 1120, y: 530 },
       { x: 1380, y: 545 },
@@ -83,6 +78,7 @@ const ZONES = [
   {
     id: "toilet",
     label: "Using the toilet",
+    needId: "bladder",
     poly: [
       { x: 1640, y: 445 },
       { x: 1880, y: 460 },
@@ -101,7 +97,8 @@ const ZONES = [
   },
   {
     id: "kitchen",
-    label: "Cooking",
+    label: "Cooking and eating",
+    needId: "hunger",
     poly: [
       { x: 20, y: 620 },
       { x: 880, y: 630 },
@@ -121,6 +118,7 @@ const ZONES = [
   {
     id: "couch",
     label: "Having fun",
+    needId: "fun",
     poly: [
       { x: 2450, y: 1030 },
       { x: 2990, y: 1030 },
@@ -140,6 +138,7 @@ const ZONES = [
   {
     id: "bed",
     label: "Sleeping",
+    needId: "energy",
     poly: [
       { x: 880, y: 1600 },
       { x: 2150, y: 1600 },
@@ -165,16 +164,79 @@ for (const zone of ZONES) {
     x: (bounds.left + bounds.right) / 2,
     y: (bounds.top + bounds.bottom) / 2,
   };
+  zone.occupant = null;
+  zone.activity = null;
 }
 
-const WALK_SPEED = 235; // scene px/sec at the home depth
+// Needs are per-character. This metadata builds the panel and colors bars.
+const NEEDS = [
+  {
+    id: "bladder",
+    label: "Bladder",
+    color: "#5b8cff",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v5H6z"/><path d="M7 9h10v5a5 5 0 0 1-10 0z"/><path d="M8 20h8"/></svg>',
+  },
+  {
+    id: "fun",
+    label: "Fun",
+    color: "#ff6b81",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8 14c1 2 2.5 3 4 3s3-1 4-3"/><circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"/><circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"/></svg>',
+  },
+  {
+    id: "hunger",
+    label: "Hunger",
+    color: "#ff9f43",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3v18"/><path d="M4 3v6a3 3 0 0 0 6 0V3"/><path d="M17 3c-2 3-2 6 0 9v9"/></svg>',
+  },
+  {
+    id: "social",
+    label: "Social",
+    color: "#a55eea",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h11v8H9l-5 4z"/><path d="M15 8h5v7h-3l-2 2z"/></svg>',
+  },
+  {
+    id: "energy",
+    label: "Energy",
+    color: "#7bed9f",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14a8 8 0 0 1-10-10 8 8 0 1 0 10 10z"/></svg>',
+  },
+  {
+    id: "hygiene",
+    label: "Hygiene",
+    color: "#45d0e0",
+    icon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16v3a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4z"/><path d="M7 12V6a2 2 0 0 1 2-2h1"/><path d="M9 8h4"/></svg>',
+  },
+];
+
+const INITIAL_NEEDS = {
+  bladder: 46,
+  fun: 71,
+  hunger: 57,
+  // Social starts over 75 so a lone first character can eventually seed
+  // duplication; after that, nearby characters keep it high.
+  social: 78,
+  energy: 38,
+  hygiene: 61,
+};
+
+const needsPanelEl = document.getElementById("needs-panel");
+const needsGridEl = document.getElementById("needs-grid");
+const needsCloseEl = document.getElementById("needs-close");
+const fullscreenButtonEl = document.getElementById("fullscreen-button");
+
+const WALK_SPEED = 235;
 const IDLE_MIN_MS = 900;
 const IDLE_MAX_MS = 2600;
-
-// Minimum on-screen grab area, so the character stays easy to pick up on
-// a phone even though the scene is scaled way down.
 const MIN_TARGET_W = 64;
 const MIN_TARGET_H = 80;
+const TAP_MOVE_THRESHOLD = 10;
+
+const SOCIAL_RADIUS = 260; // scene px
+const SOCIAL_RATE = 2; // points per second per nearby character
+const FUN_RATE = 4; // points per second on the couch
+const DUP_THRESHOLD = 75;
+const DUP_TIME_MS = 60000;
+const MAX_CHARACTERS = 100;
 
 let backgroundImg;
 let idleHeadImg;
@@ -182,38 +244,63 @@ let idleBodyImg;
 let walkHeadImg;
 let walkBodyImg;
 
-const character = {
-  x: HOME_FEET.x,
-  y: HOME_FEET.y,
-  walking: false,
-  target: null,
-  nextDecisionAt: 0,
-  walkFrame: 0,
-  walkTime: 0,
-};
-
 const view = { scale: 1, x: 0, y: 0 };
+
+let characters = [];
+let nextCharacterId = 1;
+let selectedCharacter = null;
+
 let dragging = false;
+let draggedCharacter = null;
 let grabOffset = { x: 0, y: 0 };
 let hoveredZone = null;
-let useAction = null;
+let hoveredActivityZone = null;
 
-let loadState = "loading"; // "loading" | "ready" | "error"
+let activityGrabZone = null;
+let activityGrabScreen = { x: 0, y: 0 };
+
+let pressStartedOnCharacter = false;
+let pressMoved = false;
+let pressScreenX = 0;
+let pressScreenY = 0;
+let tapWillClosePanel = false;
+let draggedFromActivity = false;
+
+let needsPanelOpen = false;
+let loadState = "loading";
 let loadError = "";
 
-// Distance from the vanishing point at the character's starting depth.
 const HOME_DEPTH = HOME_FEET.y - FLOOR_VP.y;
+
+function createCharacter(x, y, needs = INITIAL_NEEDS) {
+  return {
+    id: nextCharacterId++,
+    x,
+    y,
+    walking: false,
+    target: null,
+    nextDecisionAt: 0,
+    walkFrame: 0,
+    walkTime: 0,
+    activity: null,
+    needs: { ...needs },
+    highStatsMs: 0,
+  };
+}
+
+const firstCharacter = createCharacter(HOME_FEET.x, HOME_FEET.y);
+characters.push(firstCharacter);
+selectedCharacter = firstCharacter;
 
 async function setup() {
   createCanvas(windowWidth, windowHeight);
   pixelDensity(Math.min(2, window.devicePixelRatio || 1));
   computeView();
+  setupUI();
 
   background(0);
   drawLoadingScreen();
 
-  // p5 2.x does not expose pointercancel, and an interrupted touch can
-  // otherwise leave the character stuck to the pointer.
   window.addEventListener("pointercancel", stopDragging);
   window.addEventListener("blur", stopDragging);
 
@@ -248,14 +335,16 @@ async function setup() {
     walkHeadImg = walkHead;
     walkBodyImg = walkBody;
 
-    // Same order as ZONES: tub, toilet, kitchen, couch, bed.
     const useImages = [tubUse, toiletUse, kitchenUse, couchUse, bedUse];
     ZONES.forEach((zone, index) => {
       zone.use.image = useImages[index];
     });
 
+    for (const character of characters) {
+      character.nextDecisionAt = millis() + random(900, 2600);
+    }
+
     loadState = "ready";
-    character.nextDecisionAt = millis() + 900;
   } catch (error) {
     loadState = "error";
     loadError = String(error && error.message ? error.message : error);
@@ -276,8 +365,13 @@ function draw() {
     return;
   }
 
-  updateUse();
-  updateCharacter();
+  const dtMs = Math.min(deltaTime || 16.67, 50);
+
+  updateActivities();
+  updateSocial(dtMs);
+  updateDuplication(dtMs);
+  updateCharacters(dtMs);
+  updateHoverState();
 
   push();
   translate(view.x, view.y);
@@ -285,30 +379,27 @@ function draw() {
 
   image(backgroundImg, 0, 0, SCENE_W, SCENE_H);
 
+  if (hoveredActivityZone) {
+    drawZoneHighlight(hoveredActivityZone);
+  }
   if (dragging && hoveredZone) {
     drawZoneHighlight(hoveredZone);
   }
 
-  if (useAction) {
-    drawUseOverlay(useAction);
-  } else {
-    drawCharacter();
-  }
+  drawActivityOverlays();
+  drawCharacters();
 
   pop();
 
-  if (useAction) {
-    drawUseTimer(useAction);
-  }
+  drawActivityTimers();
 }
 
-// --- Floor and depth ---------------------------------------------------
+// --- Geometry ----------------------------------------------------------
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, value));
 }
 
-/** Left and right floor edges at a given scene y. */
 function floorBoundsAt(y) {
   const t = clamp01((y - FLOOR.backY) / (FLOOR.frontY - FLOOR.backY));
   return {
@@ -317,11 +408,6 @@ function floorBoundsAt(y) {
   };
 }
 
-/**
- * Perspective scale for a feet position. Size is proportional to distance
- * from the floor's vanishing point, so HOME_FEET.y is exactly 1. The clamp
- * keeps the scale sensible when the character is dragged off the floor.
- */
 function depthScaleAt(y) {
   const clampedY = Math.max(FLOOR.backY, Math.min(FLOOR.frontY, y));
   return (clampedY - FLOOR_VP.y) / HOME_DEPTH;
@@ -336,8 +422,6 @@ function randomFloorPoint() {
     y,
   };
 }
-
-// --- Target zones and use actions --------------------------------------
 
 function polygonBounds(poly) {
   let left = Infinity;
@@ -355,6 +439,25 @@ function polygonBounds(poly) {
   return { left, right, top, bottom };
 }
 
+function pointInPolygon(x, y, poly) {
+  let inside = false;
+
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i].x;
+    const yi = poly[i].y;
+    const xj = poly[j].x;
+    const yj = poly[j].y;
+
+    const intersects =
+      yi > y !== yj > y &&
+      x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+
+    if (intersects) inside = !inside;
+  }
+
+  return inside;
+}
+
 function projectPolygon(poly, axis) {
   let min = Infinity;
   let max = -Infinity;
@@ -368,7 +471,6 @@ function projectPolygon(poly, axis) {
   return { min, max };
 }
 
-/** Separating-axis test for two convex polygons. */
 function hasSeparatingAxis(a, b) {
   for (let i = 0; i < a.length; i++) {
     const p1 = a[i];
@@ -389,201 +491,38 @@ function polygonsOverlap(a, b) {
   return !hasSeparatingAxis(a, b) && !hasSeparatingAxis(b, a);
 }
 
-function spritePolygon() {
-  const bounds = spriteBounds();
-  return [
-    { x: bounds.left, y: bounds.top },
-    { x: bounds.right, y: bounds.top },
-    { x: bounds.right, y: bounds.bottom },
-    { x: bounds.left, y: bounds.bottom },
-  ];
-}
+// --- Characters --------------------------------------------------------
 
-function findHoveredZone() {
-  const sprite = spritePolygon();
-  const bounds = spriteBounds();
-  const centerX = (bounds.left + bounds.right) / 2;
-  const centerY = (bounds.top + bounds.bottom) / 2;
+function updateCharacters(dtMs) {
+  for (const character of characters) {
+    if (character.activity || character === draggedCharacter) continue;
 
-  let best = null;
-  let bestDistance = Infinity;
+    if (character.walking) {
+      const dx = character.target.x - character.x;
+      const dy = character.target.y - character.y;
+      const distance = Math.hypot(dx, dy);
+      const dt = dtMs / 1000;
+      const step = WALK_SPEED * depthScaleAt(character.y) * dt;
 
-  for (const zone of ZONES) {
-    if (!polygonsOverlap(sprite, zone.poly)) continue;
+      character.walkTime += dtMs;
+      character.walkFrame =
+        Math.floor(character.walkTime / WALK_FRAME_MS) % WALK_FRAME_COUNT;
 
-    const distance = Math.hypot(
-      zone.center.x - centerX,
-      zone.center.y - centerY,
-    );
-    if (distance < bestDistance) {
-      best = zone;
-      bestDistance = distance;
+      if (distance <= step || distance < 0.01) {
+        character.x = character.target.x;
+        character.y = character.target.y;
+        stopWalking(character);
+      } else {
+        character.x += (dx / distance) * step;
+        character.y += (dy / distance) * step;
+      }
+    } else if (millis() >= character.nextDecisionAt) {
+      startWalking(character);
     }
   }
-
-  return best;
 }
 
-function drawZoneHighlight(zone) {
-  const pulse = 0.5 + 0.5 * Math.sin(millis() / 170);
-
-  push();
-  noFill();
-  strokeJoin(ROUND);
-  strokeCap(ROUND);
-
-  // Soft outer glow.
-  strokeWeight(12 / view.scale);
-  stroke(255, 214, 64, 45 + pulse * 55);
-  beginShape();
-  for (const point of zone.poly) vertex(point.x, point.y);
-  endShape(CLOSE);
-
-  // Bright inner line.
-  strokeWeight(3 / view.scale);
-  stroke(255, 244, 190, 210 + pulse * 45);
-  beginShape();
-  for (const point of zone.poly) vertex(point.x, point.y);
-  endShape(CLOSE);
-
-  pop();
-}
-
-function startUse(zone) {
-  if (character.walking) stopWalking();
-
-  character.walking = false;
-  character.target = null;
-  useAction = { zone, startedAt: millis() };
-  hoveredZone = null;
-  dragging = false;
-  cursor("default");
-}
-
-function updateUse() {
-  if (!useAction) return;
-  if (millis() - useAction.startedAt < USE_DURATION_MS) return;
-
-  useAction = null;
-  hoveredZone = null;
-
-  character.x = HOME_FEET.x;
-  character.y = HOME_FEET.y;
-  character.walking = false;
-  character.target = null;
-  character.walkFrame = 0;
-  character.walkTime = 0;
-  character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
-
-  cursor("default");
-}
-
-function drawUseOverlay(action) {
-  const use = action.zone.use;
-  if (!use.image) return;
-
-  const elapsed = millis() - action.startedAt;
-  const frame =
-    use.frames > 1 ? Math.floor(elapsed / USE_FRAME_MS) % use.frames : 0;
-
-  image(
-    use.image,
-    use.sx,
-    use.sy,
-    use.w,
-    use.h,
-    frame * use.w,
-    0,
-    use.w,
-    use.h,
-  );
-}
-
-function drawUseTimer(action) {
-  const zone = action.zone;
-  const elapsed = Math.min(USE_DURATION_MS, millis() - action.startedAt);
-  const remaining = Math.max(0, 1 - elapsed / USE_DURATION_MS);
-
-  const barW = Math.min(300, width * 0.68);
-  const barH = 14;
-  const anchorX =
-    view.x + ((zone.bounds.left + zone.bounds.right) / 2) * view.scale;
-  const anchorY = view.y + zone.bounds.top * view.scale;
-  const barX = constrain(anchorX, barW / 2 + 12, width - barW / 2 - 12);
-  const barY = Math.max(64, anchorY - 38);
-
-  push();
-  rectMode(CORNER);
-  textAlign(CENTER, CENTER);
-
-  textSize(13);
-  const labelW = textWidth(zone.label) + 20;
-  noStroke();
-  fill(0, 0, 0, 175);
-  rect(barX - labelW / 2, barY - 30, labelW, 21, 7);
-  fill(255);
-  text(zone.label, barX, barY - 19.5);
-
-  noStroke();
-  fill(0, 0, 0, 175);
-  rect(barX - barW / 2, barY, barW, barH, 7);
-
-  noFill();
-  stroke(255, 255, 255, 150);
-  strokeWeight(1);
-  rect(barX - barW / 2, barY, barW, barH, 7);
-
-  noStroke();
-  fill(255, 214, 64);
-  const fillW = (barW - 4) * remaining;
-  if (fillW > 1) {
-    rect(
-      barX - barW / 2 + 2,
-      barY + 2,
-      fillW,
-      barH - 4,
-      Math.min(5, fillW / 2),
-    );
-  }
-
-  pop();
-}
-
-// --- Character ---------------------------------------------------------
-
-function updateCharacter() {
-  if (dragging || useAction) return;
-
-  if (character.walking) {
-    const dx = character.target.x - character.x;
-    const dy = character.target.y - character.y;
-    const distance = Math.hypot(dx, dy);
-    const dtMs = Math.min(deltaTime || 16.67, 50);
-    const dt = dtMs / 1000;
-    const step = WALK_SPEED * depthScaleAt(character.y) * dt;
-
-    character.walkTime += dtMs;
-    character.walkFrame =
-      Math.floor(character.walkTime / WALK_FRAME_MS) % WALK_FRAME_COUNT;
-
-    if (distance <= step || distance < 0.01) {
-      character.x = character.target.x;
-      character.y = character.target.y;
-      stopWalking();
-      return;
-    }
-
-    character.x += (dx / distance) * step;
-    character.y += (dy / distance) * step;
-    return;
-  }
-
-  if (millis() >= character.nextDecisionAt) {
-    startWalking();
-  }
-}
-
-function chooseTarget() {
+function chooseTarget(character) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const target = randomFloorPoint();
     const distance = Math.hypot(
@@ -595,34 +534,33 @@ function chooseTarget() {
   return randomFloorPoint();
 }
 
-function startWalking() {
-  character.target = chooseTarget();
+function startWalking(character) {
+  character.target = chooseTarget(character);
   character.walking = true;
   character.walkTime = 0;
   character.walkFrame = 0;
 }
 
-function stopWalking() {
+function stopWalking(character) {
   character.walking = false;
   character.target = null;
   character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
 }
 
-function drawCharacter() {
+function drawCharacter(character) {
   const scale = depthScaleAt(character.y);
 
   if (character.walking) {
-    drawWalking(scale);
+    drawWalking(character, scale);
   } else {
-    drawIdle(scale);
+    drawIdle(character, scale);
   }
 }
 
-function drawIdle(scale) {
+function drawIdle(character, scale) {
   const left = character.x - (SPRITE_W * scale) / 2;
   const top = character.y - IDLE_H * scale;
 
-  // Body first so the head stays in front where the layers overlap.
   image(
     idleBodyImg,
     left + BODY_DX * scale,
@@ -647,7 +585,7 @@ function drawIdle(scale) {
   );
 }
 
-function drawWalking(scale) {
+function drawWalking(character, scale) {
   const left = character.x - (SPRITE_W * scale) / 2;
   const top = character.y - WALK_H * scale;
   const headFrameX = character.walkFrame * HEAD_WALK.sw;
@@ -677,30 +615,503 @@ function drawWalking(scale) {
   );
 }
 
-// --- Scene view --------------------------------------------------------
+function drawCharacters() {
+  const visible = characters.filter((character) => !character.activity);
+  const dragged =
+    draggedCharacter && !draggedCharacter.activity ? draggedCharacter : null;
+  const others = visible
+    .filter((character) => character !== dragged)
+    .sort((a, b) => a.y - b.y);
 
-/** Scale the fixed 3:2 scene to fit the window and center it. */
-function computeView() {
-  view.scale = Math.min(width / SCENE_W, height / SCENE_H);
-  view.x = (width - SCENE_W * view.scale) / 2;
-  view.y = (height - SCENE_H * view.scale) / 2;
+  for (const character of others) {
+    if (needsPanelOpen && character === selectedCharacter) {
+      drawSelectionRing(character);
+    }
+    drawCharacter(character);
+  }
+
+  if (dragged) {
+    if (needsPanelOpen && dragged === selectedCharacter) {
+      drawSelectionRing(dragged);
+    }
+    drawCharacter(dragged);
+  }
 }
 
-function windowResized() {
-  resizeCanvas(windowWidth, windowHeight);
-  computeView();
+function drawSelectionRing(character) {
+  const scale = depthScaleAt(character.y);
+  push();
+  noFill();
+  stroke(255, 217, 61, 185);
+  strokeWeight(2.5 / view.scale);
+  ellipse(character.x, character.y, 94 * scale, 24 * scale);
+  pop();
 }
 
-// --- Dragging ----------------------------------------------------------
+// --- Needs panel -------------------------------------------------------
 
-function pointerInScene() {
-  return {
-    x: (mouseX - view.x) / view.scale,
-    y: (mouseY - view.y) / view.scale,
+function setupUI() {
+  buildNeedsPanel();
+  setNeedsPanel(false);
+
+  needsCloseEl.addEventListener("click", () => setNeedsPanel(false));
+  fullscreenButtonEl.addEventListener("click", toggleFullscreen);
+
+  document.addEventListener("fullscreenchange", updateFullscreenButton);
+  document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
+
+  if (!fullscreenSupported()) {
+    fullscreenButtonEl.classList.add("is-unsupported");
+  }
+  updateFullscreenButton();
+
+  for (const element of [needsPanelEl, fullscreenButtonEl]) {
+    element.addEventListener("pointerdown", (event) => event.stopPropagation());
+    element.addEventListener("pointerup", (event) => event.stopPropagation());
+    element.addEventListener("click", (event) => event.stopPropagation());
+  }
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && needsPanelOpen) {
+      setNeedsPanel(false);
+    }
+  });
+}
+
+function buildNeedsPanel() {
+  needsGridEl.innerHTML = "";
+
+  for (const need of NEEDS) {
+    const value = selectedCharacter ? selectedCharacter.needs[need.id] : 0;
+    const card = document.createElement("div");
+    card.className = "need";
+    card.style.setProperty("--need-color", need.color);
+    card.innerHTML = `
+      <div class="need__label">${need.label}</div>
+      <div class="need__bar">
+        <span class="need__icon" aria-hidden="true">${need.icon}</span>
+        <div
+          class="need__track"
+          role="progressbar"
+          aria-label="${need.label}"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          aria-valuenow="${Math.round(value)}"
+        >
+          <div class="need__fill" style="width:${value}%"></div>
+        </div>
+      </div>
+    `;
+
+    need.fillElement = card.querySelector(".need__fill");
+    need.trackElement = card.querySelector(".need__track");
+    needsGridEl.appendChild(card);
+  }
+
+  updateNeedsPanel();
+}
+
+function updateNeedsPanel() {
+  if (!selectedCharacter) return;
+
+  for (const need of NEEDS) {
+    if (!need.fillElement) continue;
+    const value = Math.max(
+      0,
+      Math.min(100, selectedCharacter.needs[need.id] ?? 0),
+    );
+    need.fillElement.style.width = `${value}%`;
+    need.trackElement.setAttribute(
+      "aria-valuenow",
+      String(Math.round(value)),
+    );
+  }
+}
+
+function setNeedsPanel(open) {
+  needsPanelOpen = !!open;
+  needsPanelEl.classList.toggle("is-open", needsPanelOpen);
+  needsPanelEl.setAttribute("aria-hidden", String(!needsPanelOpen));
+}
+
+// --- Activities --------------------------------------------------------
+
+function activityConfigFor(character, zone) {
+  const needs = character.needs;
+
+  switch (zone.id) {
+    case "toilet":
+      return {
+        mode: "fixed",
+        need: "bladder",
+        duration: USE_DURATION_MS,
+        startNeed: needs.bladder,
+        targetNeed: 100,
+      };
+    case "tub":
+      return {
+        mode: "fixed",
+        need: "hygiene",
+        duration: USE_DURATION_MS,
+        startNeed: needs.hygiene,
+        targetNeed: Math.min(100, needs.hygiene + 70),
+      };
+    case "kitchen":
+      return {
+        mode: "fixed",
+        need: "hunger",
+        duration: USE_DURATION_MS,
+        startNeed: needs.hunger,
+        targetNeed: Math.min(100, needs.hunger + 50),
+        gainDelay: 0.5,
+      };
+    case "bed": {
+      const missing = Math.max(0, 100 - needs.energy);
+      return {
+        mode: "fixed",
+        need: "energy",
+        duration: missing * 250,
+        startNeed: needs.energy,
+        targetNeed: 100,
+      };
+    }
+    case "couch":
+      return {
+        mode: "continuous",
+        need: "fun",
+        rate: FUN_RATE,
+        startNeed: needs.fun,
+        targetNeed: 100,
+      };
+    default:
+      return null;
+  }
+}
+
+function startActivity(character, zone) {
+  if (!zone || zone.occupant || character.activity) return false;
+
+  const config = activityConfigFor(character, zone);
+  if (!config) return false;
+
+  zone.occupant = character;
+  character.activity = zone;
+  zone.activity = {
+    character,
+    startedAt: millis(),
+    ...config,
   };
+
+  character.walking = false;
+  character.target = null;
+
+  hoveredZone = null;
+
+  if (selectedCharacter === character) {
+    updateNeedsPanel();
+  }
+
+  return true;
 }
 
-function spriteBounds() {
+function updateActivities() {
+  for (const zone of ZONES) {
+    const activity = zone.activity;
+    if (!activity) continue;
+
+    const character = activity.character;
+    const elapsed = millis() - activity.startedAt;
+
+    if (activity.mode === "continuous") {
+      character.needs[activity.need] = Math.min(
+        100,
+        activity.startNeed + (elapsed / 1000) * activity.rate,
+      );
+    } else {
+      const progress =
+        activity.duration <= 0
+          ? 1
+          : clamp01(elapsed / activity.duration);
+      let gainProgress = progress;
+
+      if (activity.gainDelay) {
+        gainProgress = clamp01(
+          (progress - activity.gainDelay) / (1 - activity.gainDelay),
+        );
+      }
+
+      character.needs[activity.need] =
+        activity.startNeed +
+        (activity.targetNeed - activity.startNeed) * gainProgress;
+
+      if (progress >= 1) {
+        character.needs[activity.need] = activity.targetNeed;
+        completeActivity(zone);
+        continue;
+      }
+    }
+
+    if (selectedCharacter === character) {
+      updateNeedsPanel();
+    }
+  }
+}
+
+function completeActivity(zone) {
+  const activity = zone.activity;
+  if (!activity) return;
+
+  const character = activity.character;
+  zone.activity = null;
+  zone.occupant = null;
+  character.activity = null;
+
+  character.x = HOME_FEET.x;
+  character.y = HOME_FEET.y;
+  character.walking = false;
+  character.target = null;
+  character.walkFrame = 0;
+  character.walkTime = 0;
+  character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+
+  if (hoveredActivityZone === zone) hoveredActivityZone = null;
+  if (selectedCharacter === character) updateNeedsPanel();
+}
+
+function cancelActivity(zone) {
+  const activity = zone.activity;
+  if (!activity) return;
+
+  const character = activity.character;
+  zone.activity = null;
+  zone.occupant = null;
+  character.activity = null;
+
+  if (hoveredActivityZone === zone) hoveredActivityZone = null;
+  if (selectedCharacter === character) updateNeedsPanel();
+}
+
+function drawActivityOverlays() {
+  for (const zone of ZONES) {
+    const activity = zone.activity;
+    if (!activity) continue;
+
+    const use = zone.use;
+    if (!use.image) continue;
+
+    const elapsed = millis() - activity.startedAt;
+    const frame =
+      use.frames > 1 ? Math.floor(elapsed / USE_FRAME_MS) % use.frames : 0;
+
+    image(
+      use.image,
+      use.sx,
+      use.sy,
+      use.w,
+      use.h,
+      frame * use.w,
+      0,
+      use.w,
+      use.h,
+    );
+  }
+}
+
+function drawActivityTimers() {
+  const bars = [];
+
+  for (const zone of ZONES) {
+    const activity = zone.activity;
+    if (!activity) continue;
+
+    const character = activity.character;
+    let fill;
+
+    if (activity.mode === "continuous") {
+      fill = (character.needs[activity.need] ?? 0) / 100;
+    } else {
+      const progress =
+        activity.duration <= 0
+          ? 1
+          : clamp01((millis() - activity.startedAt) / activity.duration);
+      fill = 1 - progress;
+    }
+
+    const anchorX =
+      view.x + ((zone.bounds.left + zone.bounds.right) / 2) * view.scale;
+    const anchorY = view.y + zone.bounds.top * view.scale;
+
+    bars.push({
+      zone,
+      activity,
+      fill: clamp01(fill),
+      anchorX,
+      desiredTop: Math.max(64, anchorY - 38),
+    });
+  }
+
+  if (!bars.length) return;
+
+  const barW = Math.min(280, width * 0.68);
+  const barH = 14;
+  const labelHeight = 30;
+  const gap = 4;
+  const placed = [];
+
+  bars.sort((a, b) => a.desiredTop - b.desiredTop);
+
+  for (const bar of bars) {
+    const left = constrain(bar.anchorX - barW / 2, 12, width - barW - 12);
+    let top = bar.desiredTop;
+    let rect = {
+      left,
+      top: top - labelHeight,
+      right: left + barW,
+      bottom: top + barH + gap,
+    };
+
+    let guard = 0;
+    while (
+      placed.some((other) => rectsOverlap(other, rect)) &&
+      guard < 8
+    ) {
+      top -= 52;
+      rect = {
+        left,
+        top: top - labelHeight,
+        right: left + barW,
+        bottom: top + barH + gap,
+      };
+      guard++;
+    }
+
+    top = Math.max(64, top);
+    rect = {
+      left,
+      top: top - labelHeight,
+      right: left + barW,
+      bottom: top + barH + gap,
+    };
+    placed.push(rect);
+
+    drawActivityBar(bar, left, top, barW, barH);
+  }
+}
+
+function rectsOverlap(a, b) {
+  return !(
+    a.right < b.left ||
+    b.right < a.left ||
+    a.bottom < b.top ||
+    b.bottom < a.top
+  );
+}
+
+function drawActivityBar(bar, x, y, w, h) {
+  const need = NEEDS.find((entry) => entry.id === bar.activity.need);
+  const color = need ? need.color : "#ffd93d";
+  const label = bar.zone.label;
+
+  push();
+  rectMode(CORNER);
+  textAlign(CENTER, CENTER);
+  textSize(13);
+
+  const labelW = textWidth(label) + 20;
+  noStroke();
+  fill(0, 0, 0, 175);
+  rect(x + w / 2 - labelW / 2, y - 30, labelW, 21, 7);
+  fill(255);
+  text(label, x + w / 2, y - 19.5);
+
+  noStroke();
+  fill(0, 0, 0, 175);
+  rect(x, y, w, h, 7);
+
+  noFill();
+  stroke(255, 255, 255, 150);
+  strokeWeight(1);
+  rect(x, y, w, h, 7);
+
+  noStroke();
+  fill(color);
+  const fillW = (w - 4) * bar.fill;
+  if (fillW > 1) {
+    rect(x + 2, y + 2, fillW, h - 4, Math.min(5, fillW / 2));
+  }
+
+  pop();
+}
+
+// --- Social and duplication -------------------------------------------
+
+function updateSocial(dtMs) {
+  const visible = characters.filter((character) => !character.activity);
+  const gain = (SOCIAL_RATE * dtMs) / 1000;
+  let selectedChanged = false;
+
+  for (let i = 0; i < visible.length; i++) {
+    for (let j = i + 1; j < visible.length; j++) {
+      const a = visible[i];
+      const b = visible[j];
+      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+
+      if (distance > SOCIAL_RADIUS) continue;
+
+      a.needs.social = Math.min(100, a.needs.social + gain);
+      b.needs.social = Math.min(100, b.needs.social + gain);
+
+      if (a === selectedCharacter || b === selectedCharacter) {
+        selectedChanged = true;
+      }
+    }
+  }
+
+  if (selectedChanged) updateNeedsPanel();
+}
+
+function allNeedsAbove(character, threshold) {
+  return NEEDS.every((need) => character.needs[need.id] > threshold);
+}
+
+function updateDuplication(dtMs) {
+  const snapshot = [...characters];
+
+  for (const character of snapshot) {
+    if (!allNeedsAbove(character, DUP_THRESHOLD)) continue;
+
+    character.highStatsMs += dtMs;
+    if (character.highStatsMs < DUP_TIME_MS) continue;
+
+    character.highStatsMs = 0;
+    if (characters.length >= MAX_CHARACTERS) continue;
+
+    duplicateCharacter(character);
+  }
+}
+
+function duplicateCharacter(parent) {
+  const base = parent.activity ? HOME_FEET : parent;
+  const y = constrain(
+    base.y + random(-70, 70),
+    FLOOR.backY + 40,
+    FLOOR.frontY - 30,
+  );
+  const bounds = floorBoundsAt(y);
+  const x = constrain(
+    base.x + random(-110, 110),
+    bounds.left + 60,
+    bounds.right - 60,
+  );
+
+  const clone = createCharacter(x, y, parent.needs);
+  clone.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+  characters.push(clone);
+}
+
+// --- Zone hover and drawing -------------------------------------------
+
+function spriteBoundsFor(character) {
   const scale = depthScaleAt(character.y);
   const height = (character.walking ? WALK_H : IDLE_H) * scale;
   const halfWidth = (SPRITE_W * scale) / 2;
@@ -713,8 +1124,18 @@ function spriteBounds() {
   };
 }
 
-function hitCharacter(sceneX, sceneY) {
-  const bounds = spriteBounds();
+function spritePolygonFor(character) {
+  const bounds = spriteBoundsFor(character);
+  return [
+    { x: bounds.left, y: bounds.top },
+    { x: bounds.right, y: bounds.top },
+    { x: bounds.right, y: bounds.bottom },
+    { x: bounds.left, y: bounds.bottom },
+  ];
+}
+
+function hitCharacterAt(character, sceneX, sceneY) {
+  const bounds = spriteBoundsFor(character);
   const boundsW = bounds.right - bounds.left;
   const boundsH = bounds.bottom - bounds.top;
 
@@ -735,25 +1156,219 @@ function hitCharacter(sceneX, sceneY) {
   );
 }
 
+function characterAt(sceneX, sceneY) {
+  let best = null;
+  let bestDistance = Infinity;
+
+  for (const character of characters) {
+    if (character.activity) continue;
+    if (!hitCharacterAt(character, sceneX, sceneY)) continue;
+
+    const bounds = spriteBoundsFor(character);
+    const distance = Math.hypot(
+      sceneX - (bounds.left + bounds.right) / 2,
+      sceneY - (bounds.top + bounds.bottom) / 2,
+    );
+
+    if (distance < bestDistance) {
+      best = character;
+      bestDistance = distance;
+    }
+  }
+
+  return best;
+}
+
+function findHoveredZone(character) {
+  const sprite = spritePolygonFor(character);
+  const bounds = spriteBoundsFor(character);
+  const centerX = (bounds.left + bounds.right) / 2;
+  const centerY = (bounds.top + bounds.bottom) / 2;
+
+  let best = null;
+  let bestDistance = Infinity;
+
+  for (const zone of ZONES) {
+    if (zone.occupant) continue;
+    if (!polygonsOverlap(sprite, zone.poly)) continue;
+
+    const distance = Math.hypot(
+      zone.center.x - centerX,
+      zone.center.y - centerY,
+    );
+    if (distance < bestDistance) {
+      best = zone;
+      bestDistance = distance;
+    }
+  }
+
+  return best;
+}
+
+function findActiveZoneAt(sceneX, sceneY) {
+  for (const zone of ZONES) {
+    if (!zone.activity) continue;
+    if (pointInPolygon(sceneX, sceneY, zone.poly)) return zone;
+  }
+  return null;
+}
+
+function updateHoverState() {
+  if (dragging) {
+    hoveredZone = draggedCharacter
+      ? findHoveredZone(draggedCharacter)
+      : null;
+    hoveredActivityZone = null;
+    return;
+  }
+
+  hoveredZone = null;
+  const pointer = pointerInScene();
+  hoveredActivityZone = findActiveZoneAt(pointer.x, pointer.y);
+}
+
+function drawZoneHighlight(zone) {
+  const pulse = 0.5 + 0.5 * Math.sin(millis() / 170);
+
+  push();
+  noFill();
+  strokeJoin(ROUND);
+  strokeCap(ROUND);
+
+  strokeWeight(12 / view.scale);
+  stroke(255, 214, 64, 45 + pulse * 55);
+  beginShape();
+  for (const point of zone.poly) vertex(point.x, point.y);
+  endShape(CLOSE);
+
+  strokeWeight(3 / view.scale);
+  stroke(255, 244, 190, 210 + pulse * 45);
+  beginShape();
+  for (const point of zone.poly) vertex(point.x, point.y);
+  endShape(CLOSE);
+
+  pop();
+}
+
+// --- Input -------------------------------------------------------------
+
+function pointerInScene() {
+  return {
+    x: (mouseX - view.x) / view.scale,
+    y: (mouseY - view.y) / view.scale,
+  };
+}
+
 function mousePressed() {
-  if (loadState !== "ready" || dragging || useAction) return true;
+  if (loadState !== "ready" || dragging || activityGrabZone) return true;
 
   const pointer = pointerInScene();
-  if (!hitCharacter(pointer.x, pointer.y)) return true;
+  const character = characterAt(pointer.x, pointer.y);
 
-  if (character.walking) stopWalking();
+  if (character) {
+    tapWillClosePanel =
+      needsPanelOpen && selectedCharacter === character;
 
-  dragging = true;
-  grabOffset.x = pointer.x - character.x;
-  grabOffset.y = pointer.y - character.y;
-  hoveredZone = findHoveredZone();
-  cursor("grabbing");
-  return false;
+    selectedCharacter = character;
+    if (needsPanelOpen) updateNeedsPanel();
+
+    if (character.walking) stopWalking(character);
+
+    dragging = true;
+    draggedCharacter = character;
+    draggedFromActivity = false;
+    grabOffset.x = pointer.x - character.x;
+    grabOffset.y = pointer.y - character.y;
+    pressStartedOnCharacter = true;
+    pressMoved = false;
+    pressScreenX = mouseX;
+    pressScreenY = mouseY;
+    hoveredZone = findHoveredZone(character);
+    cursor("grabbing");
+    return false;
+  }
+
+  const activeZone = findActiveZoneAt(pointer.x, pointer.y);
+
+  if (activeZone && activeZone.activity) {
+    const activeCharacter = activeZone.activity.character;
+
+    tapWillClosePanel =
+      needsPanelOpen && selectedCharacter === activeCharacter;
+
+    selectedCharacter = activeCharacter;
+    if (needsPanelOpen) updateNeedsPanel();
+
+    activityGrabZone = activeZone;
+    activityGrabScreen = { x: mouseX, y: mouseY };
+    pressStartedOnCharacter = false;
+    pressMoved = false;
+    cursor("grab");
+    return false;
+  }
+
+  if (needsPanelOpen) setNeedsPanel(false);
+  return true;
 }
 
 function mouseDragged() {
-  if (!dragging || useAction) return true;
+  if (activityGrabZone) {
+    const moved = Math.hypot(
+      mouseX - activityGrabScreen.x,
+      mouseY - activityGrabScreen.y,
+    );
 
+    if (moved <= TAP_MOVE_THRESHOLD) return false;
+
+    const zone = activityGrabZone;
+    const activity = zone.activity;
+    if (!activity) {
+      activityGrabZone = null;
+      return true;
+    }
+
+    const character = activity.character;
+    cancelActivity(zone);
+
+    const pointer = pointerInScene();
+    const scale = depthScaleAt(pointer.y);
+    const halfWidth = (SPRITE_W * scale) / 2;
+
+    character.x = constrain(
+      pointer.x,
+      halfWidth,
+      SCENE_W - halfWidth,
+    );
+    character.y = constrain(
+      pointer.y,
+      IDLE_H * scale,
+      SCENE_H,
+    );
+    character.walking = false;
+    character.target = null;
+    character.walkFrame = 0;
+    character.walkTime = 0;
+
+    dragging = true;
+    draggedCharacter = character;
+    draggedFromActivity = true;
+    grabOffset = { x: 0, y: 0 };
+    pressStartedOnCharacter = true;
+    pressMoved = true;
+
+    selectedCharacter = character;
+    if (needsPanelOpen) updateNeedsPanel();
+
+    activityGrabZone = null;
+    hoveredActivityZone = null;
+    hoveredZone = findHoveredZone(character);
+    cursor("grabbing");
+    return false;
+  }
+
+  if (!dragging || !draggedCharacter) return true;
+
+  const character = draggedCharacter;
   const pointer = pointerInScene();
   const scale = depthScaleAt(pointer.y - grabOffset.y);
   const halfWidth = (SPRITE_W * scale) / 2;
@@ -769,36 +1384,103 @@ function mouseDragged() {
     SCENE_W - halfWidth,
   );
 
-  hoveredZone = findHoveredZone();
+  if (
+    !pressMoved &&
+    Math.hypot(mouseX - pressScreenX, mouseY - pressScreenY) >
+      TAP_MOVE_THRESHOLD
+  ) {
+    pressMoved = true;
+  }
+
+  hoveredZone = findHoveredZone(character);
 
   return false;
 }
 
 function mouseReleased() {
-  if (useAction) return true;
-  if (!dragging) return true;
+  if (activityGrabZone) {
+    const zone = activityGrabZone;
+    activityGrabZone = null;
 
-  const zone = findHoveredZone();
+    if (zone.activity) {
+      const character = zone.activity.character;
+
+      if (tapWillClosePanel) {
+        setNeedsPanel(false);
+      } else {
+        selectedCharacter = character;
+        updateNeedsPanel();
+        setNeedsPanel(true);
+      }
+    }
+
+    tapWillClosePanel = false;
+    updateCursor();
+    return false;
+  }
+
+  if (!dragging || !draggedCharacter) return true;
+
+  const character = draggedCharacter;
+  const zone = findHoveredZone(character);
+  const wasTap = pressStartedOnCharacter && !pressMoved;
+  const canStart = zone && (!draggedFromActivity || pressMoved);
 
   dragging = false;
+  draggedCharacter = null;
   hoveredZone = null;
+  pressStartedOnCharacter = false;
+  pressMoved = false;
+  draggedFromActivity = false;
   updateCursor();
 
-  if (zone) {
-    startUse(zone);
+  if (wasTap) {
+    character.nextDecisionAt = millis() + random(600, 1400);
+
+    if (tapWillClosePanel) {
+      setNeedsPanel(false);
+    } else {
+      selectedCharacter = character;
+      updateNeedsPanel();
+      setNeedsPanel(true);
+    }
+
+    tapWillClosePanel = false;
+    return false;
+  }
+
+  if (canStart) {
+    startActivity(character, zone);
+    tapWillClosePanel = false;
     return false;
   }
 
   character.nextDecisionAt = millis() + random(600, 1400);
+  tapWillClosePanel = false;
   return false;
 }
 
 function stopDragging() {
+  if (activityGrabZone) {
+    activityGrabZone = null;
+    pressStartedOnCharacter = false;
+    pressMoved = false;
+    tapWillClosePanel = false;
+    cursor("default");
+    return;
+  }
+
   if (!dragging) return;
+
   dragging = false;
+  draggedCharacter = null;
   hoveredZone = null;
+  pressStartedOnCharacter = false;
+  pressMoved = false;
+  draggedFromActivity = false;
+  tapWillClosePanel = false;
+
   cursor("default");
-  character.nextDecisionAt = millis() + random(600, 1400);
 }
 
 function mouseMoved() {
@@ -806,13 +1488,13 @@ function mouseMoved() {
 }
 
 function updateCursor() {
-  if (useAction) {
-    cursor("default");
+  if (dragging) {
+    cursor("grabbing");
     return;
   }
 
-  if (dragging) {
-    cursor("grabbing");
+  if (activityGrabZone) {
+    cursor("grab");
     return;
   }
 
@@ -822,7 +1504,73 @@ function updateCursor() {
   }
 
   const pointer = pointerInScene();
-  cursor(hitCharacter(pointer.x, pointer.y) ? "grab" : "default");
+
+  if (characterAt(pointer.x, pointer.y)) {
+    cursor("grab");
+    return;
+  }
+
+  if (findActiveZoneAt(pointer.x, pointer.y)) {
+    cursor("grab");
+    return;
+  }
+
+  cursor("default");
+}
+
+// --- View --------------------------------------------------------------
+
+function computeView() {
+  view.scale = Math.min(width / SCENE_W, height / SCENE_H);
+  view.x = (width - SCENE_W * view.scale) / 2;
+  view.y = (height - SCENE_H * view.scale) / 2;
+}
+
+function windowResized() {
+  resizeCanvas(windowWidth, windowHeight);
+  computeView();
+}
+
+// --- Fullscreen and UI -------------------------------------------------
+
+function currentFullscreenElement() {
+  return document.fullscreenElement || document.webkitFullscreenElement || null;
+}
+
+function fullscreenSupported() {
+  return !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+}
+
+function updateFullscreenButton() {
+  const isFullscreen = !!currentFullscreenElement();
+  fullscreenButtonEl.classList.toggle("is-fullscreen", isFullscreen);
+
+  const label = isFullscreen ? "Exit fullscreen" : "Enter fullscreen";
+  fullscreenButtonEl.setAttribute("aria-label", label);
+  fullscreenButtonEl.title = label;
+}
+
+async function toggleFullscreen() {
+  try {
+    if (currentFullscreenElement()) {
+      if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      } else if (document.webkitExitFullscreen) {
+        document.webkitExitFullscreen();
+      }
+    } else {
+      const root = document.documentElement;
+      if (root.requestFullscreen) {
+        await root.requestFullscreen();
+      } else if (root.webkitRequestFullscreen) {
+        root.webkitRequestFullscreen();
+      }
+    }
+  } catch (error) {
+    console.warn("Fullscreen request was rejected.", error);
+  }
+
+  updateFullscreenButton();
 }
 
 // --- Loading / error ---------------------------------------------------
