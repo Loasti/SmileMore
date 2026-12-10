@@ -73,7 +73,7 @@ const HEAD_MOODS = [
 const DEAD_PATH = "Assets/Character/Dead.gif";
 const DEAD = { sx: 1400, sy: 1020, sw: 400, sh: 110 };
 
-const DECAY_PER_SECOND = 0.5;
+const DECAY_PER_SECOND = 0.45;
 const DEATH_TIME_MS = 30000;
 const DEATH_THRESHOLD = 5;
 
