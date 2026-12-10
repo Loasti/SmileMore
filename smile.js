@@ -13,6 +13,9 @@
 const SCENE_W = 3000;
 const SCENE_H = 2000;
 
+// Existing arcade webfont (loaded from Google Fonts in index.html).
+const ARCADE_FONT = "Press Start 2P";
+
 // Character layers: tight artwork bounds inside the full-scene images.
 // The head crop starts at x=1440 to exclude a stray pixel in the source art.
 const SPRITE_W = 220;
@@ -30,6 +33,49 @@ const WALK_H = 300;
 
 const WALK_FRAME_COUNT = 8;
 const WALK_FRAME_MS = 200;
+
+// Mood heads: idle and walking. HeadSadIdle is the big-frown idle pose.
+const HEAD_MOODS = [
+  {
+    id: "smile",
+    threshold: 75,
+    idlePath: "Assets/Character/Idle/HeadSmileIdle.gif",
+    walkPath: "Assets/Character/Walking/HeadSmileWalkingSheet.png",
+    idleImage: null,
+    walkImage: null,
+  },
+  {
+    id: "default",
+    threshold: 50,
+    idlePath: "Assets/Character/Idle/HeadIdle.gif",
+    walkPath: "Assets/Character/Walking/HeadWalkingSheet.png",
+    idleImage: null,
+    walkImage: null,
+  },
+  {
+    id: "frown",
+    threshold: 25,
+    idlePath: "Assets/Character/Idle/HeadFrownIdle.gif",
+    walkPath: "Assets/Character/Walking/HeadFrownWalkingSheet.png",
+    idleImage: null,
+    walkImage: null,
+  },
+  {
+    id: "bigFrown",
+    threshold: 0,
+    idlePath: "Assets/Character/Idle/HeadSadIdle.gif",
+    walkPath: "Assets/Character/Walking/HeadBigFrownWalkingSheet.png",
+    idleImage: null,
+    walkImage: null,
+  },
+];
+
+const DEAD_PATH = "Assets/Character/Dead.gif";
+const DEAD = { sx: 1400, sy: 1020, sw: 400, sh: 110 };
+
+const DECAY_PER_SECOND = 0.25;
+const DEATH_TIME_MS = 30000;
+const DEATH_THRESHOLD = 5;
 
 const USE_FRAME_MS = 200;
 const USE_DURATION_MS = 5000;
@@ -223,6 +269,9 @@ const needsPanelEl = document.getElementById("needs-panel");
 const needsGridEl = document.getElementById("needs-grid");
 const needsCloseEl = document.getElementById("needs-close");
 const fullscreenButtonEl = document.getElementById("fullscreen-button");
+const devToggleEl = document.getElementById("dev-toggle");
+const devPanelEl = document.getElementById("dev-panel");
+const devRowsEl = document.getElementById("dev-rows");
 
 const WALK_SPEED = 235;
 const IDLE_MIN_MS = 900;
@@ -232,23 +281,35 @@ const MIN_TARGET_H = 80;
 const TAP_MOVE_THRESHOLD = 10;
 
 const SOCIAL_RADIUS = 260; // scene px
-const SOCIAL_RATE = 2; // points per second per nearby character
+const SOCIAL_TALK_MS = 6000;
+const SOCIAL_COOLDOWN_MS = 10000;
+const SOCIAL_GAIN = 10;
+const SOCIAL_TURN_MS = 3000;
+const SOCIAL_BUBBLE = {
+  path: "Assets/Character/SocializingSheet.png",
+  sw: 89,
+  sh: 89,
+  frames: 6,
+  frameMs: 200,
+  offsetY: 370,
+};
 const FUN_RATE = 4; // points per second on the couch
 const DUP_THRESHOLD = 75;
 const DUP_TIME_MS = 60000;
 const MAX_CHARACTERS = 100;
 
 let backgroundImg;
-let idleHeadImg;
 let idleBodyImg;
-let walkHeadImg;
 let walkBodyImg;
+let deadImg;
+let socializingImg;
 
 const view = { scale: 1, x: 0, y: 0 };
 
 let characters = [];
 let nextCharacterId = 1;
 let selectedCharacter = null;
+const socialSessions = [];
 
 let dragging = false;
 let draggedCharacter = null;
@@ -267,6 +328,8 @@ let tapWillClosePanel = false;
 let draggedFromActivity = false;
 
 let needsPanelOpen = false;
+let devMode = false;
+let lastDevUpdate = 0;
 let loadState = "loading";
 let loadError = "";
 
@@ -285,6 +348,10 @@ function createCharacter(x, y, needs = INITIAL_NEEDS) {
     activity: null,
     needs: { ...needs },
     highStatsMs: 0,
+    dead: false,
+    deathTimer: 0,
+    socialSession: null,
+    socialCooldownUntil: 0,
   };
 }
 
@@ -301,16 +368,25 @@ async function setup() {
   background(0);
   drawLoadingScreen();
 
+  try {
+    await document.fonts.load('12px "Press Start 2P"');
+  } catch {
+    // Use the monospace fallback if the webfont is unavailable.
+  }
+  textFont(ARCADE_FONT);
+  background(0);
+  drawLoadingScreen();
+
   window.addEventListener("pointercancel", stopDragging);
   window.addEventListener("blur", stopDragging);
 
   try {
     const [
       bg,
-      idleHead,
       idleBody,
-      walkHead,
       walkBody,
+      dead,
+      socializing,
       tubUse,
       toiletUse,
       kitchenUse,
@@ -318,10 +394,10 @@ async function setup() {
       bedUse,
     ] = await Promise.all([
       loadImage("Assets/Background/Background.gif"),
-      loadImage("Assets/Character/Idle/HeadIdle.gif"),
       loadImage("Assets/Character/Idle/BodyIdle.gif"),
-      loadImage("Assets/Character/Walking/HeadWalkingSheet.png"),
       loadImage("Assets/Character/Walking/BodyWalkingSheet.png"),
+      loadImage(DEAD_PATH),
+      loadImage(SOCIAL_BUBBLE.path),
       loadImage("Assets/Background/UseSheets/TubUseSheet.png"),
       loadImage("Assets/Background/UseSheets/ToiletUseSheet.png"),
       loadImage("Assets/Background/UseSheets/KitchenUseSheet.png"),
@@ -329,11 +405,23 @@ async function setup() {
       loadImage("Assets/Background/UseSheets/BedUseSheet.png"),
     ]);
 
+    const idleMoodImages = await Promise.all(
+      HEAD_MOODS.map((mood) => loadImage(mood.idlePath)),
+    );
+    const walkMoodImages = await Promise.all(
+      HEAD_MOODS.map((mood) => loadImage(mood.walkPath)),
+    );
+
     backgroundImg = bg;
-    idleHeadImg = idleHead;
     idleBodyImg = idleBody;
-    walkHeadImg = walkHead;
     walkBodyImg = walkBody;
+    deadImg = dead;
+    socializingImg = socializing;
+
+    HEAD_MOODS.forEach((mood, index) => {
+      mood.idleImage = idleMoodImages[index];
+      mood.walkImage = walkMoodImages[index];
+    });
 
     const useImages = [tubUse, toiletUse, kitchenUse, couchUse, bedUse];
     ZONES.forEach((zone, index) => {
@@ -368,10 +456,17 @@ function draw() {
   const dtMs = Math.min(deltaTime || 16.67, 50);
 
   updateActivities();
+  updateDecay(dtMs);
   updateSocial(dtMs);
+  updateDeath(dtMs);
   updateDuplication(dtMs);
   updateCharacters(dtMs);
   updateHoverState();
+
+  if (devMode && millis() - lastDevUpdate > 150) {
+    updateDevPanel();
+    lastDevUpdate = millis();
+  }
 
   push();
   translate(view.x, view.y);
@@ -388,10 +483,15 @@ function draw() {
 
   drawActivityOverlays();
   drawCharacters();
+  drawSocialBubbles();
 
   pop();
 
   drawActivityTimers();
+
+  if (devMode) {
+    drawDevOverheads();
+  }
 }
 
 // --- Geometry ----------------------------------------------------------
@@ -495,7 +595,14 @@ function polygonsOverlap(a, b) {
 
 function updateCharacters(dtMs) {
   for (const character of characters) {
-    if (character.activity || character === draggedCharacter) continue;
+    if (
+      character.dead ||
+      character.activity ||
+      character.socialSession ||
+      character === draggedCharacter
+    ) {
+      continue;
+    }
 
     if (character.walking) {
       const dx = character.target.x - character.x;
@@ -547,8 +654,36 @@ function stopWalking(character) {
   character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
 }
 
+function averageNeeds(character, includeSocial = true) {
+  let total = 0;
+  let count = 0;
+
+  for (const need of NEEDS) {
+    if (!includeSocial && need.id === "social") continue;
+    total += character.needs[need.id] ?? 0;
+    count++;
+  }
+
+  return count ? total / count : 0;
+}
+
+function moodFor(character) {
+  const average = averageNeeds(character, true);
+
+  for (const mood of HEAD_MOODS) {
+    if (average >= mood.threshold) return mood;
+  }
+
+  return HEAD_MOODS[HEAD_MOODS.length - 1];
+}
+
 function drawCharacter(character) {
   const scale = depthScaleAt(character.y);
+
+  if (character.dead) {
+    drawDead(character, scale);
+    return;
+  }
 
   if (character.walking) {
     drawWalking(character, scale);
@@ -557,7 +692,25 @@ function drawCharacter(character) {
   }
 }
 
+function drawDead(character, scale) {
+  const width = DEAD.sw * scale;
+  const height = DEAD.sh * scale;
+
+  image(
+    deadImg,
+    character.x - width / 2,
+    character.y - height,
+    width,
+    height,
+    DEAD.sx,
+    DEAD.sy,
+    DEAD.sw,
+    DEAD.sh,
+  );
+}
+
 function drawIdle(character, scale) {
+  const mood = moodFor(character);
   const left = character.x - (SPRITE_W * scale) / 2;
   const top = character.y - IDLE_H * scale;
 
@@ -573,7 +726,7 @@ function drawIdle(character, scale) {
     BODY_IDLE.sh,
   );
   image(
-    idleHeadImg,
+    mood.idleImage,
     left + HEAD_DX * scale,
     top,
     HEAD_IDLE.sw * scale,
@@ -586,6 +739,7 @@ function drawIdle(character, scale) {
 }
 
 function drawWalking(character, scale) {
+  const mood = moodFor(character);
   const left = character.x - (SPRITE_W * scale) / 2;
   const top = character.y - WALK_H * scale;
   const headFrameX = character.walkFrame * HEAD_WALK.sw;
@@ -603,7 +757,7 @@ function drawWalking(character, scale) {
     BODY_WALK.sh,
   );
   image(
-    walkHeadImg,
+    mood.walkImage,
     left + HEAD_DX * scale,
     top,
     HEAD_WALK.sw * scale,
@@ -624,16 +778,22 @@ function drawCharacters() {
     .sort((a, b) => a.y - b.y);
 
   for (const character of others) {
-    if (needsPanelOpen && character === selectedCharacter) {
+    if (
+      !character.dead &&
+      needsPanelOpen &&
+      character === selectedCharacter
+    ) {
       drawSelectionRing(character);
     }
     drawCharacter(character);
   }
 
-  if (dragged) {
+  if (dragged && !dragged.dead) {
     if (needsPanelOpen && dragged === selectedCharacter) {
       drawSelectionRing(dragged);
     }
+    drawCharacter(dragged);
+  } else if (dragged) {
     drawCharacter(dragged);
   }
 }
@@ -653,9 +813,11 @@ function drawSelectionRing(character) {
 function setupUI() {
   buildNeedsPanel();
   setNeedsPanel(false);
+  setDevMode(false);
 
   needsCloseEl.addEventListener("click", () => setNeedsPanel(false));
   fullscreenButtonEl.addEventListener("click", toggleFullscreen);
+  devToggleEl.addEventListener("click", toggleDevMode);
 
   document.addEventListener("fullscreenchange", updateFullscreenButton);
   document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
@@ -665,7 +827,12 @@ function setupUI() {
   }
   updateFullscreenButton();
 
-  for (const element of [needsPanelEl, fullscreenButtonEl]) {
+  for (const element of [
+    needsPanelEl,
+    fullscreenButtonEl,
+    devToggleEl,
+    devPanelEl,
+  ]) {
     element.addEventListener("pointerdown", (event) => event.stopPropagation());
     element.addEventListener("pointerup", (event) => event.stopPropagation());
     element.addEventListener("click", (event) => event.stopPropagation());
@@ -732,6 +899,200 @@ function setNeedsPanel(open) {
   needsPanelOpen = !!open;
   needsPanelEl.classList.toggle("is-open", needsPanelOpen);
   needsPanelEl.setAttribute("aria-hidden", String(!needsPanelOpen));
+}
+
+function setDevMode(open) {
+  devMode = !!open;
+  devToggleEl.setAttribute("aria-pressed", String(devMode));
+  devPanelEl.classList.toggle("is-open", devMode);
+  devPanelEl.setAttribute("aria-hidden", String(!devMode));
+
+  if (devMode) {
+    updateDevPanel();
+  } else {
+    devRowsEl.replaceChildren();
+  }
+}
+
+function toggleDevMode() {
+  setDevMode(!devMode);
+}
+
+function activityRemainingText(zone) {
+  const activity = zone.activity;
+  if (!activity) return "";
+
+  if (activity.mode === "continuous") {
+    return `fun ${Math.round(activity.character.needs[activity.need] ?? 0)}%`;
+  }
+
+  const remaining = Math.max(
+    0,
+    activity.duration - (millis() - activity.startedAt),
+  );
+  return `${(remaining / 1000).toFixed(1)}s`;
+}
+
+function duplicationStatus(character, compact = false) {
+  if (character.dead) return "DEAD";
+
+  if (character.highStatsMs >= DUP_TIME_MS) {
+    if (canSpawnDuplicate(character)) return "READY";
+    return compact ? "READY*" : "READY (waiting for floor/idle)";
+  }
+
+  const time = (character.highStatsMs / 1000).toFixed(1);
+  const total = DUP_TIME_MS / 1000;
+  return `${time}/${total}${
+    duplicationQualifies(character) ? "" : " paused"
+  }`;
+}
+
+function socialStatusText(character, compact = false) {
+  if (character.dead) return "dead";
+
+  if (character.socialSession) {
+    const remaining = Math.max(
+      0,
+      SOCIAL_TALK_MS - (millis() - character.socialSession.startedAt),
+    );
+    return compact
+      ? `talk ${(remaining / 1000).toFixed(1)}s`
+      : `talking ${(remaining / 1000).toFixed(1)}s`;
+  }
+
+  const cooldown = Math.max(0, character.socialCooldownUntil - millis());
+  if (cooldown > 0) {
+    return compact
+      ? `cd ${(cooldown / 1000).toFixed(1)}s`
+      : `cooldown ${(cooldown / 1000).toFixed(1)}s`;
+  }
+
+  return "ready";
+}
+
+function devRowText(character) {
+  const average = averageNeeds(character, true);
+  const deathAverage = averageNeeds(character, false);
+  const stats = NEEDS.map(
+    (need) =>
+      `${need.label.slice(0, 3)} ${Math.round(character.needs[need.id] ?? 0)}`,
+  ).join("  ");
+  const duplication = duplicationStatus(character);
+  const death = character.dead
+    ? "DEAD"
+    : `${(character.deathTimer / 1000).toFixed(1)}/${DEATH_TIME_MS / 1000}`;
+  const mood = character.dead ? "dead" : moodFor(character).id;
+  const social = socialStatusText(character);
+  const activity = character.activity
+    ? `${character.activity.label} ${activityRemainingText(character.activity)}`
+    : character.dead
+      ? "dead"
+      : character.walking
+        ? "walking"
+        : "idle";
+
+  return `#${character.id}  avg ${Math.round(average)}%  deathAvg ${Math.round(
+    deathAverage,
+  )}%  mood ${mood}  ${activity}  social ${social}
+${stats}
+dup ${duplication}  |  death ${death}`;
+}
+
+function updateDevPanel() {
+  if (!devMode) return;
+
+  const fragment = document.createDocumentFragment();
+
+  for (const character of [...characters].sort((a, b) => a.id - b.id)) {
+    const row = document.createElement("div");
+    row.className =
+      "dev-row" +
+      (character.dead
+        ? " dev-row--dead"
+        : character.activity
+          ? " dev-row--active"
+          : "");
+    row.textContent = devRowText(character);
+    fragment.appendChild(row);
+  }
+
+  devRowsEl.replaceChildren(fragment);
+
+  const title = devPanelEl.querySelector(".dev-panel__title");
+  if (title) {
+    title.textContent = `DEV - ${characters.length} character${
+      characters.length === 1 ? "" : "s"
+    }`;
+  }
+}
+
+function devOverheadText(character) {
+  const average = averageNeeds(character, true);
+  const deathAverage = averageNeeds(character, false);
+  const stats = NEEDS.map(
+    (need) => `${need.label.slice(0, 3)}${Math.round(character.needs[need.id] ?? 0)}`,
+  ).join(" ");
+  const duplication = duplicationStatus(character, true);
+  const death = character.dead
+    ? "DEAD"
+    : `${(character.deathTimer / 1000).toFixed(1)}`;
+  const activity = character.activity
+    ? ` ${character.activity.label} ${activityRemainingText(character.activity)}`
+    : "";
+  const mood = character.dead ? "dead" : moodFor(character).id;
+  const social = socialStatusText(character, true);
+
+  return `#${character.id} ${Math.round(average)}% d${Math.round(
+    deathAverage,
+  )}% ${stats} dup ${duplication} death ${death}/${
+    DEATH_TIME_MS / 1000
+  } ${mood} ${social}${activity}`;
+}
+
+function drawDevOverheads() {
+  push();
+  textFont(ARCADE_FONT);
+  textSize(8);
+  textAlign(LEFT, BOTTOM);
+
+  for (const character of characters) {
+    let anchorX;
+    let top;
+
+    if (character.dead) {
+      const scale = depthScaleAt(character.y);
+      anchorX = view.x + character.x * view.scale;
+      top =
+        view.y +
+        (character.y - DEAD.sh * scale) * view.scale;
+    } else if (character.activity) {
+      const zone = character.activity;
+      anchorX =
+        view.x +
+        ((zone.bounds.left + zone.bounds.right) / 2) * view.scale;
+      top = view.y + zone.bounds.top * view.scale;
+    } else {
+      const bounds = spriteBoundsFor(character);
+      anchorX =
+        view.x + ((bounds.left + bounds.right) / 2) * view.scale;
+      top = view.y + bounds.top * view.scale;
+    }
+
+    const label = devOverheadText(character);
+    const labelWidth = textWidth(label);
+    const left = constrain(anchorX - labelWidth / 2, 6, width - labelWidth - 6);
+    const baseline = Math.max(15, top - 7);
+
+    noStroke();
+    fill(0, 0, 0, 190);
+    rect(left - 4, baseline - 13, labelWidth + 8, 15, 3);
+
+    fill(character.dead ? color(255, 140, 140) : 255);
+    text(label, left, baseline);
+  }
+
+  pop();
 }
 
 // --- Activities --------------------------------------------------------
@@ -1015,7 +1376,7 @@ function drawActivityBar(bar, x, y, w, h) {
   push();
   rectMode(CORNER);
   textAlign(CENTER, CENTER);
-  textSize(13);
+  textSize(11);
 
   const labelW = textWidth(label) + 20;
   noStroke();
@@ -1043,26 +1404,27 @@ function drawActivityBar(bar, x, y, w, h) {
   pop();
 }
 
-// --- Social and duplication -------------------------------------------
+// --- Decay and death ---------------------------------------------------
 
-function updateSocial(dtMs) {
-  const visible = characters.filter((character) => !character.activity);
-  const gain = (SOCIAL_RATE * dtMs) / 1000;
+function updateDecay(dtMs) {
+  const amount = (DECAY_PER_SECOND * dtMs) / 1000;
   let selectedChanged = false;
 
-  for (let i = 0; i < visible.length; i++) {
-    for (let j = i + 1; j < visible.length; j++) {
-      const a = visible[i];
-      const b = visible[j];
-      const distance = Math.hypot(a.x - b.x, a.y - b.y);
+  for (const character of characters) {
+    if (character.dead) continue;
 
-      if (distance > SOCIAL_RADIUS) continue;
+    const activeNeed = character.activity
+      ? character.activity.activity.need
+      : null;
 
-      a.needs.social = Math.min(100, a.needs.social + gain);
-      b.needs.social = Math.min(100, b.needs.social + gain);
+    for (const need of NEEDS) {
+      if (need.id === activeNeed) continue;
 
-      if (a === selectedCharacter || b === selectedCharacter) {
-        selectedChanged = true;
+      const before = character.needs[need.id] ?? 0;
+      const after = Math.max(0, before - amount);
+      if (after !== before) {
+        character.needs[need.id] = after;
+        if (character === selectedCharacter) selectedChanged = true;
       }
     }
   }
@@ -1070,41 +1432,320 @@ function updateSocial(dtMs) {
   if (selectedChanged) updateNeedsPanel();
 }
 
-function allNeedsAbove(character, threshold) {
-  return NEEDS.every((need) => character.needs[need.id] > threshold);
+function updateDeath(dtMs) {
+  for (const character of characters) {
+    if (character.dead) continue;
+
+    const average = averageNeeds(character, false);
+
+    if (average < DEATH_THRESHOLD) {
+      character.deathTimer += dtMs;
+      if (character.deathTimer >= DEATH_TIME_MS) {
+        killCharacter(character);
+      }
+    } else {
+      character.deathTimer = 0;
+    }
+  }
+}
+
+function killCharacter(character) {
+  if (!character || character.dead) return;
+
+  if (character.socialSession) {
+    endSocialSession(character.socialSession);
+  }
+
+  if (character.activity) {
+    cancelActivity(character.activity);
+  }
+
+  if (draggedCharacter === character) {
+    dragging = false;
+    draggedCharacter = null;
+    hoveredZone = null;
+    pressStartedOnCharacter = false;
+    pressMoved = false;
+    draggedFromActivity = false;
+    tapWillClosePanel = false;
+    cursor("default");
+  }
+
+  if (
+    activityGrabZone &&
+    activityGrabZone.activity &&
+    activityGrabZone.activity.character === character
+  ) {
+    activityGrabZone = null;
+  }
+
+  character.dead = true;
+  character.deathTimer = 0;
+  character.highStatsMs = 0;
+  character.walking = false;
+  character.target = null;
+  character.walkFrame = 0;
+  character.walkTime = 0;
+  character.activity = null;
+
+  if (character === selectedCharacter) updateNeedsPanel();
+}
+
+// --- Social and duplication -------------------------------------------
+
+function updateSocial(dtMs) {
+  let selectedChanged = false;
+
+  for (const session of [...socialSessions]) {
+    const invalid = session.participants.some(
+      (character) =>
+        character.dead ||
+        character.activity ||
+        (character === draggedCharacter && pressMoved),
+    );
+
+    if (invalid) {
+      endSocialSession(session);
+      continue;
+    }
+
+    const elapsed = Math.min(
+      SOCIAL_TALK_MS,
+      millis() - session.startedAt,
+    );
+    const delta = elapsed - session.gainedMs;
+
+    if (delta > 0) {
+      const gain = SOCIAL_GAIN * (delta / SOCIAL_TALK_MS);
+
+      for (const character of session.participants) {
+        character.needs.social = Math.min(
+          100,
+          character.needs.social + gain,
+        );
+        if (character === selectedCharacter) selectedChanged = true;
+      }
+
+      session.gainedMs = elapsed;
+    }
+
+    if (elapsed >= SOCIAL_TALK_MS) {
+      endSocialSession(session);
+    }
+  }
+
+  startSocialSessions();
+
+  if (selectedChanged) updateNeedsPanel();
+}
+
+function canStartSocial(character) {
+  return (
+    !character.dead &&
+    !character.activity &&
+    character !== draggedCharacter &&
+    !character.socialSession &&
+    millis() >= character.socialCooldownUntil
+  );
+}
+
+function startSocialSessions() {
+  const living = characters.filter((character) => !character.dead);
+
+  if (living.length === 1) {
+    const character = living[0];
+    if (canStartSocial(character)) {
+      startSocialSession([character]);
+    }
+    return;
+  }
+
+  const available = characters
+    .filter((character) => canStartSocial(character))
+    .sort((a, b) => a.id - b.id);
+  const paired = new Set();
+
+  for (const character of available) {
+    if (paired.has(character.id)) continue;
+
+    let best = null;
+    let bestDistance = Infinity;
+
+    for (const other of available) {
+      if (other === character || paired.has(other.id)) continue;
+
+      const distance = Math.hypot(
+        character.x - other.x,
+        character.y - other.y,
+      );
+
+      if (distance <= SOCIAL_RADIUS && distance < bestDistance) {
+        best = other;
+        bestDistance = distance;
+      }
+    }
+
+    if (best) {
+      paired.add(character.id);
+      paired.add(best.id);
+      startSocialSession([character, best]);
+    }
+  }
+}
+
+function startSocialSession(participants) {
+  const session = {
+    participants,
+    startedAt: millis(),
+    gainedMs: 0,
+  };
+
+  socialSessions.push(session);
+
+  for (const character of participants) {
+    character.socialSession = session;
+    character.walking = false;
+    character.target = null;
+    character.nextDecisionAt =
+      millis() + SOCIAL_TALK_MS + SOCIAL_COOLDOWN_MS;
+  }
+}
+
+function endSocialSession(session) {
+  const index = socialSessions.indexOf(session);
+  if (index === -1) return;
+  socialSessions.splice(index, 1);
+
+  for (const character of session.participants) {
+    if (character.socialSession === session) {
+      character.socialSession = null;
+    }
+    character.socialCooldownUntil = millis() + SOCIAL_COOLDOWN_MS;
+    character.nextDecisionAt = millis() + random(600, 1400);
+  }
+
+  if (selectedCharacter) updateNeedsPanel();
+}
+
+function drawSocialBubbles() {
+  if (!socializingImg) return;
+
+  for (const session of socialSessions) {
+    const elapsed = millis() - session.startedAt;
+    const participants = session.participants;
+    const speaker =
+      participants[
+        Math.floor(elapsed / SOCIAL_TURN_MS) % participants.length
+      ];
+    const turnElapsed = elapsed % SOCIAL_TURN_MS;
+    const frame =
+      Math.floor(turnElapsed / SOCIAL_BUBBLE.frameMs) %
+      SOCIAL_BUBBLE.frames;
+    const scale = depthScaleAt(speaker.y);
+    const width = SOCIAL_BUBBLE.sw * scale;
+    const height = SOCIAL_BUBBLE.sh * scale;
+
+    image(
+      socializingImg,
+      speaker.x - width / 2,
+      speaker.y - SOCIAL_BUBBLE.offsetY * scale,
+      width,
+      height,
+      frame * SOCIAL_BUBBLE.sw,
+      0,
+      SOCIAL_BUBBLE.sw,
+      SOCIAL_BUBBLE.sh,
+    );
+  }
+}
+
+function isOnMainFloor(character) {
+  if (character.y < FLOOR.backY || character.y > FLOOR.frontY) {
+    return false;
+  }
+
+  const bounds = floorBoundsAt(character.y);
+  return character.x >= bounds.left && character.x <= bounds.right;
+}
+
+function canSpawnDuplicate(character) {
+  return (
+    !character.dead &&
+    !character.activity &&
+    character !== draggedCharacter &&
+    !character.walking &&
+    isOnMainFloor(character)
+  );
+}
+
+function duplicationQualifies(character) {
+  return averageNeeds(character, true) >= DUP_THRESHOLD;
 }
 
 function updateDuplication(dtMs) {
   const snapshot = [...characters];
 
   for (const character of snapshot) {
-    if (!allNeedsAbove(character, DUP_THRESHOLD)) continue;
+    if (character.dead) continue;
 
-    character.highStatsMs += dtMs;
-    if (character.highStatsMs < DUP_TIME_MS) continue;
+    // An earned duplicate waits until the character is idle on the main
+    // floor. Socializing is idle, so it can spawn during a conversation.
+    if (character.highStatsMs >= DUP_TIME_MS) {
+      if (
+        characters.length < MAX_CHARACTERS &&
+        canSpawnDuplicate(character)
+      ) {
+        character.highStatsMs = 0;
+        duplicateCharacter(character);
+      }
+      continue;
+    }
 
-    character.highStatsMs = 0;
-    if (characters.length >= MAX_CHARACTERS) continue;
+    if (!duplicationQualifies(character)) continue;
 
-    duplicateCharacter(character);
+    character.highStatsMs = Math.min(
+      DUP_TIME_MS,
+      character.highStatsMs + dtMs,
+    );
+
+    if (
+      character.highStatsMs >= DUP_TIME_MS &&
+      characters.length < MAX_CHARACTERS &&
+      canSpawnDuplicate(character)
+    ) {
+      character.highStatsMs = 0;
+      duplicateCharacter(character);
+    }
   }
 }
 
-function duplicateCharacter(parent) {
-  const base = parent.activity ? HOME_FEET : parent;
-  const y = constrain(
-    base.y + random(-70, 70),
-    FLOOR.backY + 40,
-    FLOOR.frontY - 30,
-  );
-  const bounds = floorBoundsAt(y);
-  const x = constrain(
-    base.x + random(-110, 110),
-    bounds.left + 60,
-    bounds.right - 60,
-  );
+function createCloneNeeds() {
+  const needs = {};
+  let total = 0;
 
-  const clone = createCharacter(x, y, parent.needs);
+  for (const need of NEEDS) {
+    const value = random(45, 65);
+    needs[need.id] = value;
+    total += value;
+  }
+
+  const adjustment = (55 * NEEDS.length - total) / NEEDS.length;
+
+  for (const need of NEEDS) {
+    needs[need.id] = Math.max(
+      0,
+      Math.min(100, needs[need.id] + adjustment),
+    );
+  }
+
+  return needs;
+}
+
+function duplicateCharacter(parent) {
+  const x = parent.x;
+  const y = parent.y;
+
+  const clone = createCharacter(x, y, createCloneNeeds());
   clone.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
   characters.push(clone);
 }
@@ -1161,7 +1802,7 @@ function characterAt(sceneX, sceneY) {
   let bestDistance = Infinity;
 
   for (const character of characters) {
-    if (character.activity) continue;
+    if (character.dead || character.activity) continue;
     if (!hitCharacterAt(character, sceneX, sceneY)) continue;
 
     const bounds = spriteBoundsFor(character);
@@ -1580,8 +2221,8 @@ function drawLoadingScreen() {
   fill(255);
   noStroke();
   textAlign(CENTER, CENTER);
-  textSize(18);
-  text("Loading…", width / 2, height / 2);
+  textSize(16);
+  text("Loading...", width / 2, height / 2);
   pop();
 }
 
