@@ -2691,7 +2691,7 @@ function findHoveredZone(character) {
   let bestDistance = Infinity;
 
   for (const zone of ZONES) {
-    if (zone.occupant) continue;
+    if (zone.occupant && zone.id !== "couch") continue;
     if (!polygonsOverlap(sprite, zone.poly)) continue;
 
     const distance = Math.hypot(
