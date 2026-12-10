@@ -7,6 +7,13 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
     />
     <meta name="theme-color" content="#000000" />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="128x128"
+      href="Assets/Logo/SmileHeadIcon.png"
+    />
+    <link rel="apple-touch-icon" href="Assets/Logo/SmileHeadIcon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -281,10 +288,523 @@
         display: none;
       }
 
-      .dev-toggle {
+      .clock-hud {
+        position: fixed;
+        top: max(12px, env(safe-area-inset-top));
+        left: 50%;
+        z-index: 21;
+        transform: translateX(-50%);
+        padding: 7px 12px;
+        border: 1px solid var(--ui-border);
+        border-radius: 9px;
+        background: var(--ui-bg);
+        color: #fff;
+        font-family: var(--arcade-font);
+        font-size: 13px;
+        font-weight: 400;
+        line-height: 1;
+        letter-spacing: 0.04em;
+        font-variant-numeric: tabular-nums;
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .score-hud {
         position: fixed;
         top: max(16px, env(safe-area-inset-top));
         left: max(16px, env(safe-area-inset-left));
+        z-index: 21;
+        min-width: 132px;
+        box-sizing: border-box;
+        padding: 8px 10px 9px;
+        border: 1px solid var(--ui-border);
+        border-radius: 10px;
+        background: var(--ui-bg);
+        color: var(--ui-text);
+        font-family: var(--arcade-font);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        pointer-events: none;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      .score-hud__row {
+        display: flex;
+        align-items: baseline;
+        gap: 10px;
+        margin-bottom: 4px;
+      }
+
+      .score-hud__label {
+        color: var(--ui-muted);
+        font-size: 8px;
+        font-weight: 400;
+        letter-spacing: 0.04em;
+      }
+
+      .score-hud__multiplier {
+        margin-left: auto;
+        color: #7dff9a;
+        font-size: 9px;
+        font-weight: 400;
+        line-height: 1;
+        letter-spacing: 0.02em;
+        text-shadow: 0 0 8px rgba(125, 255, 154, 0.35);
+        white-space: nowrap;
+      }
+
+      .score-hud__value {
+        margin-bottom: 5px;
+        color: var(--ui-accent);
+        font-size: 18px;
+        font-weight: 400;
+        line-height: 1.1;
+        letter-spacing: 0.02em;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .score-hud__stat {
+        color: var(--ui-muted);
+        font-size: 8px;
+        font-weight: 400;
+        line-height: 1.7;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+      }
+
+      .score-hud__stat span {
+        color: #fff;
+      }
+
+      .score-hud__popups {
+        position: absolute;
+        left: calc(100% + 10px);
+        top: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 2px;
+        pointer-events: none;
+      }
+
+      .score-popup {
+        color: #7dff9a;
+        font-size: 10px;
+        line-height: 1.2;
+        letter-spacing: 0.02em;
+        white-space: nowrap;
+        text-shadow: 0 0 8px rgba(0, 0, 0, 0.9);
+        animation: score-popup-float 900ms ease-out forwards;
+      }
+
+      .score-popup--penalty {
+        color: #ff7b7b;
+      }
+
+      @keyframes score-popup-float {
+        0% {
+          opacity: 0;
+          transform: translateY(5px) scale(0.94);
+        }
+        15% {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+        100% {
+          opacity: 0;
+          transform: translateY(-18px) scale(1);
+        }
+      }
+
+      .menu-toggle {
+        position: fixed;
+        top: max(16px, env(safe-area-inset-top));
+        right: max(16px, env(safe-area-inset-right));
+        z-index: 23;
+        width: 40px;
+        height: 40px;
+        padding: 0;
+        display: grid;
+        place-content: center;
+        gap: 4px;
+        border: 1px solid rgba(255, 255, 255, 0.28);
+        border-radius: 10px;
+        background: rgba(10, 14, 22, 0.82);
+        color: #fff;
+        cursor: pointer;
+        touch-action: manipulation;
+        backdrop-filter: blur(8px);
+        -webkit-backdrop-filter: blur(8px);
+        transition:
+          color 0.15s ease,
+          border-color 0.15s ease,
+          background 0.15s ease;
+      }
+
+      .menu-toggle:hover {
+        color: var(--ui-accent);
+        border-color: rgba(255, 217, 61, 0.8);
+        background: rgba(10, 14, 22, 0.92);
+      }
+
+      .menu-toggle:focus-visible {
+        outline: 2px solid var(--ui-accent);
+        outline-offset: 3px;
+      }
+
+      .menu-toggle__bar {
+        display: block;
+        width: 18px;
+        height: 2px;
+        border-radius: 2px;
+        background: currentColor;
+      }
+
+      .game-menu {
+        position: fixed;
+        inset: 0;
+        z-index: 40;
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+        padding: 24px;
+        background: rgba(3, 6, 10, 0.74);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+      }
+
+      .game-menu[hidden] {
+        display: none;
+      }
+
+      .game-menu__panel {
+        width: min(380px, 100%);
+        max-height: calc(100vh - 48px);
+        overflow-y: auto;
+        box-sizing: border-box;
+        padding: 22px 20px 20px;
+        border: 1px solid var(--ui-border);
+        border-radius: 16px;
+        background: rgba(10, 14, 22, 0.97);
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+      }
+
+      .game-menu__title {
+        color: var(--ui-accent);
+        font-size: 18px;
+        font-weight: 400;
+        line-height: 1.3;
+        letter-spacing: 0.02em;
+        text-align: center;
+        text-shadow: 0 0 14px rgba(255, 217, 61, 0.25);
+      }
+
+      .game-menu__subtitle {
+        margin: 7px 0 18px;
+        color: var(--ui-muted);
+        font-size: 8px;
+        letter-spacing: 0.28em;
+        text-align: center;
+      }
+
+      .game-menu__button {
+        display: block;
+        width: 100%;
+        min-height: 44px;
+        margin-top: 10px;
+        padding: 10px 12px;
+        box-sizing: border-box;
+        border: 1px solid rgba(255, 255, 255, 0.16);
+        border-radius: 9px;
+        background: rgba(255, 255, 255, 0.055);
+        color: var(--ui-text);
+        font-family: var(--arcade-font);
+        font-size: 10px;
+        font-weight: 400;
+        line-height: 1.4;
+        letter-spacing: 0.03em;
+        cursor: pointer;
+        touch-action: manipulation;
+        transition:
+          color 0.12s ease,
+          border-color 0.12s ease,
+          background 0.12s ease;
+      }
+
+      .game-menu__button:hover,
+      .game-menu__button:focus-visible {
+        color: var(--ui-accent);
+        border-color: rgba(255, 217, 61, 0.8);
+        background: rgba(255, 217, 61, 0.08);
+        outline: none;
+      }
+
+      .game-menu__button--danger {
+        color: #ff8b8b;
+      }
+
+      .game-menu__button--danger:hover,
+      .game-menu__button--danger:focus-visible {
+        color: #ffb3b3;
+        border-color: rgba(255, 139, 139, 0.8);
+        background: rgba(255, 139, 139, 0.08);
+      }
+
+      .game-menu__volume {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid rgba(255, 255, 255, 0.09);
+        color: var(--ui-muted);
+        font-size: 8px;
+        letter-spacing: 0.04em;
+      }
+
+      .game-menu__volume input {
+        flex: 1;
+        min-width: 0;
+        height: 24px;
+        margin: 0;
+        accent-color: var(--ui-accent);
+        cursor: pointer;
+      }
+
+      .game-menu__warning {
+        margin: 12px 0 0;
+        color: #ffd0d0;
+        font-size: 9px;
+        line-height: 1.9;
+        text-align: center;
+      }
+
+      .game-menu__warning--strong {
+        color: #ff8b8b;
+        letter-spacing: 0.04em;
+      }
+
+      .game-menu__confirm-actions {
+        display: flex;
+        gap: 10px;
+        margin-top: 18px;
+      }
+
+      .game-menu__confirm-actions .game-menu__button {
+        flex: 1;
+        margin-top: 0;
+        padding-right: 6px;
+        padding-left: 6px;
+        font-size: 8px;
+      }
+
+      .game-menu__status {
+        min-height: 12px;
+        margin-top: 8px;
+        color: #ff8b8b;
+        font-size: 8px;
+        line-height: 1.5;
+        text-align: center;
+      }
+
+      .game-menu__field {
+        margin-top: 16px;
+      }
+
+      .game-menu__field-label {
+        display: block;
+        margin-bottom: 6px;
+        color: var(--ui-muted);
+        font-size: 8px;
+        font-weight: 400;
+        letter-spacing: 0.04em;
+      }
+
+      .game-menu__name-input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 10px 12px;
+        border: 1px solid rgba(255, 255, 255, 0.18);
+        border-radius: 8px;
+        background: rgba(0, 0, 0, 0.35);
+        color: var(--ui-text);
+        font-family: var(--arcade-font);
+        font-size: 10px;
+        line-height: 1.5;
+      }
+
+      .game-menu__name-input:focus {
+        outline: none;
+        border-color: var(--ui-accent);
+      }
+
+      .game-menu__name-input::placeholder {
+        color: rgba(157, 180, 214, 0.55);
+      }
+
+      .game-menu__score-line {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 12px;
+        color: var(--ui-muted);
+        font-size: 8px;
+        letter-spacing: 0.04em;
+      }
+
+      .game-menu__score-line span {
+        color: var(--ui-accent);
+        font-size: 10px;
+      }
+
+      .game-menu__leaderboard-note {
+        margin: 10px 0 0;
+        color: #9dc4ff;
+        font-size: 8px;
+        line-height: 1.8;
+        text-align: center;
+      }
+
+      .leaderboard {
+        max-height: min(52vh, 420px);
+        overflow-y: auto;
+        margin-top: 14px;
+        padding-right: 4px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+        scrollbar-width: thin;
+      }
+
+      .leaderboard::-webkit-scrollbar {
+        width: 6px;
+      }
+
+      .leaderboard::-webkit-scrollbar-thumb {
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.2);
+      }
+
+      .leaderboard__empty {
+        padding: 20px 8px;
+        color: var(--ui-muted);
+        font-size: 8px;
+        line-height: 1.9;
+        text-align: center;
+        white-space: pre-line;
+      }
+
+      .leaderboard__row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 4px;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+        font-size: 9px;
+      }
+
+      .leaderboard__row:last-child {
+        border-bottom: 0;
+      }
+
+      .leaderboard__place {
+        flex: none;
+        width: 28px;
+        color: var(--ui-muted);
+        font-size: 9px;
+        text-align: center;
+      }
+
+      .leaderboard__place--gold,
+      .leaderboard__place--silver,
+      .leaderboard__place--bronze {
+        font-size: 16px;
+        line-height: 1;
+      }
+
+      .leaderboard__name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        color: var(--ui-text);
+        white-space: nowrap;
+        text-overflow: ellipsis;
+      }
+
+      .leaderboard__score {
+        flex: none;
+        color: var(--ui-accent);
+        font-size: 10px;
+        text-align: right;
+      }
+
+      .leaderboard__note {
+        margin-top: 10px;
+        color: var(--ui-muted);
+        font-size: 7px;
+        line-height: 1.7;
+        letter-spacing: 0.02em;
+        text-align: center;
+      }
+
+      .game-menu__view[hidden] {
+        display: none;
+      }
+
+      .saved-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 41;
+        display: grid;
+        place-items: center;
+        box-sizing: border-box;
+        padding: 24px;
+        background: rgba(3, 6, 10, 0.82);
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
+      }
+
+      .saved-screen[hidden] {
+        display: none;
+      }
+
+      .saved-screen__panel {
+        width: min(420px, 100%);
+        max-height: calc(100vh - 48px);
+        overflow-y: auto;
+        box-sizing: border-box;
+        padding: 26px 22px;
+        border: 1px solid var(--ui-border);
+        border-radius: 16px;
+        background: rgba(10, 14, 22, 0.97);
+        box-shadow: 0 24px 70px rgba(0, 0, 0, 0.65);
+        text-align: center;
+      }
+
+      .saved-screen__title {
+        color: var(--ui-accent);
+        font-size: 16px;
+        font-weight: 400;
+        line-height: 1.4;
+        letter-spacing: 0.02em;
+      }
+
+      .saved-screen__text {
+        margin: 16px 0 20px;
+        color: var(--ui-muted);
+        font-size: 9px;
+        line-height: 2;
+      }
+
+      .dev-toggle {
+        position: fixed;
+        top: max(64px, calc(env(safe-area-inset-top) + 48px));
+        right: max(16px, env(safe-area-inset-right));
+        left: auto;
         z-index: 22;
         height: 32px;
         padding: 0 12px;
@@ -323,11 +843,11 @@
 
       .dev-panel {
         position: fixed;
-        top: max(58px, calc(env(safe-area-inset-top) + 44px));
+        top: max(150px, calc(env(safe-area-inset-top) + 134px));
         left: max(16px, env(safe-area-inset-left));
         z-index: 22;
         width: min(560px, calc(100vw - 32px));
-        max-height: calc(100vh - 86px);
+        max-height: calc(100vh - 168px);
         overflow: auto;
         box-sizing: border-box;
         padding: 8px 10px;
@@ -386,6 +906,12 @@
         }
       }
 
+      @media (max-width: 520px) {
+        .score-hud {
+          top: max(58px, calc(env(safe-area-inset-top) + 42px));
+        }
+      }
+
       @media (max-height: 520px) {
         .needs-panel {
           max-height: calc(100vh - 92px);
@@ -395,6 +921,20 @@
     <script src="https://cdn.jsdelivr.net/npm/p5@2.3.0/lib/p5.min.js"></script>
   </head>
   <body>
+    <button
+      id="menu-toggle"
+      class="menu-toggle"
+      type="button"
+      aria-label="Open menu"
+      aria-expanded="false"
+      aria-controls="game-menu"
+      title="Open menu"
+    >
+      <span class="menu-toggle__bar"></span>
+      <span class="menu-toggle__bar"></span>
+      <span class="menu-toggle__bar"></span>
+    </button>
+
     <button
       id="dev-toggle"
       class="dev-toggle"
@@ -409,6 +949,191 @@
     <div id="dev-panel" class="dev-panel" aria-hidden="true">
       <div class="dev-panel__title">DEV</div>
       <div id="dev-rows"></div>
+    </div>
+
+    <div
+      id="clock-hud"
+      class="clock-hud"
+      role="timer"
+      aria-label="Play time"
+      hidden
+    >
+      00:00
+    </div>
+
+    <div id="score-hud" class="score-hud" aria-label="Score" hidden>
+      <div class="score-hud__row">
+        <span class="score-hud__label">SCORE</span>
+        <span id="score-multiplier" class="score-hud__multiplier">x1.5</span>
+      </div>
+      <div id="score-value" class="score-hud__value">0</div>
+      <div class="score-hud__stat">
+        DEATHS <span id="score-deaths">0</span>
+      </div>
+      <div id="score-smileys-row" class="score-hud__stat" hidden>
+        SMILEYS <span id="score-smileys">0</span>
+      </div>
+      <div
+        id="score-popups"
+        class="score-hud__popups"
+        aria-hidden="true"
+      ></div>
+    </div>
+
+    <div
+      id="game-menu"
+      class="game-menu"
+      role="dialog"
+      aria-modal="true"
+      aria-hidden="true"
+      aria-label="Game menu"
+      hidden
+    >
+      <div class="game-menu__panel">
+        <div id="menu-main" class="game-menu__view">
+          <div id="game-menu-title" class="game-menu__title">SMILE MORE</div>
+          <div class="game-menu__subtitle">PAUSED</div>
+
+          <button
+            id="menu-continue"
+            class="game-menu__button"
+            type="button"
+          >
+            CONTINUE
+          </button>
+          <button
+            id="menu-leaderboard-button"
+            class="game-menu__button"
+            type="button"
+          >
+            LEADERBOARD
+          </button>
+          <button id="menu-save" class="game-menu__button" type="button">
+            SAVE AND QUIT
+          </button>
+          <button
+            id="menu-give-up"
+            class="game-menu__button game-menu__button--danger"
+            type="button"
+          >
+            GIVE UP
+          </button>
+
+          <div
+            id="menu-status"
+            class="game-menu__status"
+            aria-live="polite"
+          ></div>
+
+          <label class="game-menu__volume" for="menu-volume">
+            <span>VOLUME</span>
+            <input
+              id="menu-volume"
+              type="range"
+              min="0"
+              max="1"
+              step="0.01"
+              value="0.7"
+            />
+          </label>
+        </div>
+
+        <div id="menu-confirm" class="game-menu__view" hidden>
+          <div class="game-menu__title">GIVE UP?</div>
+          <p class="game-menu__warning">
+            This permanently erases your score, play time, deaths, smileys,
+            every character, and your saved game.
+          </p>
+          <p class="game-menu__warning game-menu__warning--strong">
+            THIS CANNOT BE UNDONE.
+          </p>
+
+          <div class="game-menu__field">
+            <label class="game-menu__field-label" for="give-up-name">
+              NAME
+            </label>
+            <input
+              id="give-up-name"
+              class="game-menu__name-input"
+              type="text"
+              maxlength="24"
+              placeholder="Anonymous"
+              autocomplete="off"
+              spellcheck="false"
+            />
+          </div>
+          <div class="game-menu__score-line">
+            <span>SCORE</span>
+            <span id="give-up-score">0</span>
+          </div>
+          <p class="game-menu__leaderboard-note">
+            Your score will be recorded in the leaderboard.
+          </p>
+
+          <div class="game-menu__confirm-actions">
+            <button
+              id="give-up-cancel"
+              class="game-menu__button"
+              type="button"
+            >
+              CANCEL
+            </button>
+            <button
+              id="give-up-confirm"
+              class="game-menu__button game-menu__button--danger"
+              type="button"
+            >
+              ERASE PERMANENTLY
+            </button>
+          </div>
+        </div>
+
+        <div id="menu-leaderboard" class="game-menu__view" hidden>
+          <div class="game-menu__title">LEADERBOARD</div>
+          <div class="game-menu__subtitle">TOP 100</div>
+          <div
+            id="leaderboard-list"
+            class="leaderboard"
+            role="list"
+            aria-label="Top 100 scores"
+          ></div>
+          <div class="leaderboard__note">SAVED ON THIS BROWSER</div>
+          <button
+            id="leaderboard-back"
+            class="game-menu__button"
+            type="button"
+          >
+            BACK
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="saved-screen"
+      class="saved-screen"
+      role="dialog"
+      aria-modal="true"
+      aria-hidden="true"
+      aria-labelledby="saved-title"
+      hidden
+    >
+      <div class="saved-screen__panel">
+        <div id="saved-title" class="saved-screen__title">
+          PROGRESS SAVED
+        </div>
+        <p class="saved-screen__text">
+          You can close this tab. When you come back, the game will resume
+          from this saved point.
+        </p>
+        <button
+          id="saved-resume"
+          class="game-menu__button"
+          type="button"
+        >
+          RESUME
+        </button>
+      </div>
     </div>
 
     <div
@@ -468,6 +1193,14 @@
         <path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5" />
       </svg>
     </button>
+
+    <audio
+      id="soundtrack"
+      src="Assets/Smile%20More%20Soundtrack.mp3"
+      loop
+      preload="auto"
+      aria-hidden="true"
+    ></audio>
 
     <script src="smile.js"></script>
   </body>

@@ -214,6 +214,19 @@ for (const zone of ZONES) {
   zone.activity = null;
 }
 
+// Floor spots where a character steps out beside each object after finishing.
+// From there it walks back toward the middle of the room on that side.
+const ACTIVITY_EXITS = {
+  tub: { x: 1250, y: 900 },
+  toilet: { x: 1770, y: 900 },
+  kitchen: { x: 960, y: 1080 },
+  couch: { x: 2200, y: 1180 },
+  bed: { x: 1520, y: 1540 },
+};
+
+// Middle depth used for the post-activity return walk.
+const RETURN_FEET_Y = 1130;
+
 // Needs are per-character. This metadata builds the panel and colors bars.
 const NEEDS = [
   {
@@ -272,6 +285,36 @@ const fullscreenButtonEl = document.getElementById("fullscreen-button");
 const devToggleEl = document.getElementById("dev-toggle");
 const devPanelEl = document.getElementById("dev-panel");
 const devRowsEl = document.getElementById("dev-rows");
+const clockHudEl = document.getElementById("clock-hud");
+const scoreHudEl = document.getElementById("score-hud");
+const scoreValueEl = document.getElementById("score-value");
+const scoreMultiplierEl = document.getElementById("score-multiplier");
+const scoreDeathsEl = document.getElementById("score-deaths");
+const scoreSmileysRowEl = document.getElementById("score-smileys-row");
+const scoreSmileysEl = document.getElementById("score-smileys");
+const scorePopupsEl = document.getElementById("score-popups");
+const soundtrackEl = document.getElementById("soundtrack");
+const menuToggleEl = document.getElementById("menu-toggle");
+const gameMenuEl = document.getElementById("game-menu");
+const menuMainEl = document.getElementById("menu-main");
+const menuConfirmEl = document.getElementById("menu-confirm");
+const menuLeaderboardEl = document.getElementById("menu-leaderboard");
+const menuContinueEl = document.getElementById("menu-continue");
+const menuLeaderboardButtonEl = document.getElementById(
+  "menu-leaderboard-button",
+);
+const menuSaveEl = document.getElementById("menu-save");
+const menuGiveUpEl = document.getElementById("menu-give-up");
+const menuVolumeEl = document.getElementById("menu-volume");
+const menuStatusEl = document.getElementById("menu-status");
+const giveUpNameEl = document.getElementById("give-up-name");
+const giveUpScoreEl = document.getElementById("give-up-score");
+const giveUpCancelEl = document.getElementById("give-up-cancel");
+const giveUpConfirmEl = document.getElementById("give-up-confirm");
+const leaderboardListEl = document.getElementById("leaderboard-list");
+const leaderboardBackEl = document.getElementById("leaderboard-back");
+const savedScreenEl = document.getElementById("saved-screen");
+const savedResumeEl = document.getElementById("saved-resume");
 
 const WALK_SPEED = 235;
 const IDLE_MIN_MS = 900;
@@ -297,6 +340,13 @@ const FUN_RATE = 4; // points per second on the couch
 const DUP_THRESHOLD = 75;
 const DUP_TIME_MS = 60000;
 const MAX_CHARACTERS = 100;
+
+const SAVE_KEY = "smileMore.save.v1";
+const VOLUME_KEY = "smileMore.volume.v1";
+const USERNAME_KEY = "smileMore.username.v1";
+const LEADERBOARD_KEY = "smileMore.leaderboard.v1";
+const LEADERBOARD_LIMIT = 100;
+const SCORE_POPUP_INTERVAL_MS = 120;
 
 let backgroundImg;
 let idleBodyImg;
@@ -332,6 +382,27 @@ let devMode = false;
 let lastDevUpdate = 0;
 let loadState = "loading";
 let loadError = "";
+
+// Session score tracking. The clock only advances while the game is running.
+let playerTimeMs = 0;
+let score = 0;
+let deathCount = 0;
+let duplicateCount = 0;
+
+// The menu pauses the game, including the play clock and all timers.
+let gamePaused = false;
+let menuOpen = false;
+let savedScreenOpen = false;
+let gameVolume = 0.7;
+let soundtrackStarted = false;
+let soundtrackStarting = false;
+let lastName = "";
+let pendingScorePopup = 0;
+let lastScorePopupAt = 0;
+
+function gameNow() {
+  return playerTimeMs;
+}
 
 const HOME_DEPTH = HOME_FEET.y - FLOOR_VP.y;
 
@@ -429,10 +500,14 @@ async function setup() {
     });
 
     for (const character of characters) {
-      character.nextDecisionAt = millis() + random(900, 2600);
+      character.nextDecisionAt = gameNow() + random(900, 2600);
     }
 
     loadState = "ready";
+    restoreSavedGame();
+    clockHudEl.hidden = false;
+    scoreHudEl.hidden = false;
+    updateScoreHud();
   } catch (error) {
     loadState = "error";
     loadError = String(error && error.message ? error.message : error);
@@ -455,17 +530,22 @@ function draw() {
 
   const dtMs = Math.min(deltaTime || 16.67, 50);
 
-  updateActivities();
-  updateDecay(dtMs);
-  updateSocial(dtMs);
-  updateDeath(dtMs);
-  updateDuplication(dtMs);
-  updateCharacters(dtMs);
-  updateHoverState();
+  if (!gamePaused) {
+    playerTimeMs += dtMs;
 
-  if (devMode && millis() - lastDevUpdate > 150) {
-    updateDevPanel();
-    lastDevUpdate = millis();
+    updateActivities();
+    updateDecay(dtMs);
+    updateSocial(dtMs);
+    updateDeath(dtMs);
+    updateDuplication(dtMs);
+    updateCharacters(dtMs);
+    updateScore(dtMs);
+    updateHoverState();
+
+    if (devMode && gameNow() - lastDevUpdate > 150) {
+      updateDevPanel();
+      lastDevUpdate = gameNow();
+    }
   }
 
   push();
@@ -519,6 +599,25 @@ function randomFloorPoint() {
   const inset = 60;
   return {
     x: random(bounds.left + inset, bounds.right - inset),
+    y,
+  };
+}
+
+// Completed activities step onto the floor beside the object, then walk to
+// the middle of the room on that object's side.
+function activityExitPoint(zone) {
+  return ACTIVITY_EXITS[zone.id] ?? activityReturnPoint(zone);
+}
+
+function activityReturnPoint(zone) {
+  const y = RETURN_FEET_Y;
+  const bounds = floorBoundsAt(y);
+  const inset = 60;
+  return {
+    x: Math.max(
+      bounds.left + inset,
+      Math.min(bounds.right - inset, zone.center.x),
+    ),
     y,
   };
 }
@@ -623,7 +722,7 @@ function updateCharacters(dtMs) {
         character.x += (dx / distance) * step;
         character.y += (dy / distance) * step;
       }
-    } else if (millis() >= character.nextDecisionAt) {
+    } else if (gameNow() >= character.nextDecisionAt) {
       startWalking(character);
     }
   }
@@ -651,7 +750,7 @@ function startWalking(character) {
 function stopWalking(character) {
   character.walking = false;
   character.target = null;
-  character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+  character.nextDecisionAt = gameNow() + random(IDLE_MIN_MS, IDLE_MAX_MS);
 }
 
 function averageNeeds(character, includeSocial = true) {
@@ -818,6 +917,31 @@ function setupUI() {
   needsCloseEl.addEventListener("click", () => setNeedsPanel(false));
   fullscreenButtonEl.addEventListener("click", toggleFullscreen);
   devToggleEl.addEventListener("click", toggleDevMode);
+  menuToggleEl.addEventListener("click", openMenu);
+  menuContinueEl.addEventListener("click", closeMenu);
+  menuLeaderboardButtonEl.addEventListener("click", showLeaderboard);
+  leaderboardBackEl.addEventListener("click", backFromLeaderboard);
+  menuSaveEl.addEventListener("click", saveAndQuit);
+  menuGiveUpEl.addEventListener("click", showGiveUpConfirm);
+  giveUpCancelEl.addEventListener("click", cancelGiveUp);
+  giveUpConfirmEl.addEventListener("click", giveUp);
+  savedResumeEl.addEventListener("click", resumeFromSaved);
+  menuVolumeEl.addEventListener("input", () =>
+    setGameVolume(menuVolumeEl.value),
+  );
+  loadVolumePreference();
+  loadLastName();
+
+  if (soundtrackEl) {
+    soundtrackEl.addEventListener(
+      "error",
+      () => console.warn("Smile More: could not load the soundtrack."),
+      { once: true },
+    );
+    window.addEventListener("pointerdown", startSoundtrack, true);
+    window.addEventListener("keydown", startSoundtrack, true);
+    window.addEventListener("click", startSoundtrack, true);
+  }
 
   document.addEventListener("fullscreenchange", updateFullscreenButton);
   document.addEventListener("webkitfullscreenchange", updateFullscreenButton);
@@ -832,6 +956,9 @@ function setupUI() {
     fullscreenButtonEl,
     devToggleEl,
     devPanelEl,
+    menuToggleEl,
+    gameMenuEl,
+    savedScreenEl,
   ]) {
     element.addEventListener("pointerdown", (event) => event.stopPropagation());
     element.addEventListener("pointerup", (event) => event.stopPropagation());
@@ -839,9 +966,25 @@ function setupUI() {
   }
 
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && needsPanelOpen) {
-      setNeedsPanel(false);
+    if (event.key !== "Escape") return;
+
+    if (menuOpen) {
+      if (!menuLeaderboardEl.hidden) {
+        backFromLeaderboard();
+      } else if (!menuConfirmEl.hidden) {
+        cancelGiveUp();
+      } else {
+        closeMenu();
+      }
+      return;
     }
+
+    if (savedScreenOpen) {
+      resumeFromSaved();
+      return;
+    }
+
+    if (needsPanelOpen) setNeedsPanel(false);
   });
 }
 
@@ -928,7 +1071,7 @@ function activityRemainingText(zone) {
 
   const remaining = Math.max(
     0,
-    activity.duration - (millis() - activity.startedAt),
+    activity.duration - (gameNow() - activity.startedAt),
   );
   return `${(remaining / 1000).toFixed(1)}s`;
 }
@@ -954,14 +1097,14 @@ function socialStatusText(character, compact = false) {
   if (character.socialSession) {
     const remaining = Math.max(
       0,
-      SOCIAL_TALK_MS - (millis() - character.socialSession.startedAt),
+      SOCIAL_TALK_MS - (gameNow() - character.socialSession.startedAt),
     );
     return compact
       ? `talk ${(remaining / 1000).toFixed(1)}s`
       : `talking ${(remaining / 1000).toFixed(1)}s`;
   }
 
-  const cooldown = Math.max(0, character.socialCooldownUntil - millis());
+  const cooldown = Math.max(0, character.socialCooldownUntil - gameNow());
   if (cooldown > 0) {
     return compact
       ? `cd ${(cooldown / 1000).toFixed(1)}s`
@@ -1095,6 +1238,708 @@ function drawDevOverheads() {
   pop();
 }
 
+// --- Score and session stats -------------------------------------------
+
+function livingCharacterCount() {
+  let count = 0;
+  for (const character of characters) {
+    if (!character.dead) count++;
+  }
+  return count;
+}
+
+function scoreMultiplier() {
+  return 1 + livingCharacterCount() * 0.5;
+}
+
+function formatPlayTime(ms) {
+  const totalSeconds = Math.floor(ms / 1000);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60) % 60;
+  const hours = Math.floor(totalSeconds / 3600);
+  const pad = (value) => String(value).padStart(2, "0");
+
+  return hours > 0
+    ? `${hours}:${pad(minutes)}:${pad(seconds)}`
+    : `${pad(minutes)}:${pad(seconds)}`;
+}
+
+function updateScore(dtMs) {
+  const before = Math.floor(score);
+  score += (dtMs / 1000) * scoreMultiplier();
+  pendingScorePopup += Math.max(0, Math.floor(score) - before);
+
+  if (
+    pendingScorePopup > 0 &&
+    gameNow() - lastScorePopupAt >= SCORE_POPUP_INTERVAL_MS
+  ) {
+    showScorePopup(`+${pendingScorePopup}`);
+    pendingScorePopup = 0;
+    lastScorePopupAt = gameNow();
+  }
+
+  updateScoreHud();
+}
+
+function showScorePopup(text, penalty = false) {
+  if (!scorePopupsEl) return;
+
+  const popup = document.createElement("div");
+  popup.className = "score-popup" + (penalty ? " score-popup--penalty" : "");
+  popup.textContent = text;
+  scorePopupsEl.appendChild(popup);
+  popup.addEventListener("animationend", () => popup.remove(), { once: true });
+  setTimeout(() => popup.remove(), 1200);
+}
+
+function updateScoreHud() {
+  const timeText = formatPlayTime(playerTimeMs);
+  const scoreText = String(Math.trunc(score));
+  const multiplierText = `x${scoreMultiplier().toFixed(1)}`;
+  const deathsText = String(deathCount);
+  const smileysText = String(duplicateCount);
+
+  if (clockHudEl.textContent !== timeText) {
+    clockHudEl.textContent = timeText;
+  }
+  if (scoreValueEl.textContent !== scoreText) {
+    scoreValueEl.textContent = scoreText;
+  }
+  if (scoreMultiplierEl.textContent !== multiplierText) {
+    scoreMultiplierEl.textContent = multiplierText;
+  }
+  if (scoreDeathsEl.textContent !== deathsText) {
+    scoreDeathsEl.textContent = deathsText;
+  }
+  if (scoreSmileysEl.textContent !== smileysText) {
+    scoreSmileysEl.textContent = smileysText;
+  }
+
+  const showSmileys = duplicateCount > 0;
+  if (scoreSmileysRowEl.hidden !== !showSmileys) {
+    scoreSmileysRowEl.hidden = !showSmileys;
+  }
+}
+
+// --- Menu, saving, and reset -------------------------------------------
+
+function clampVolume(value) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.max(0, Math.min(1, number)) : 0;
+}
+
+function loadVolumePreference() {
+  try {
+    const stored = Number.parseFloat(localStorage.getItem(VOLUME_KEY));
+    if (Number.isFinite(stored)) gameVolume = clampVolume(stored);
+  } catch {
+    // Storage may be unavailable; keep the default volume.
+  }
+
+  menuVolumeEl.value = String(gameVolume);
+  if (soundtrackEl) soundtrackEl.volume = gameVolume;
+}
+
+function persistVolume() {
+  try {
+    localStorage.setItem(VOLUME_KEY, String(gameVolume));
+  } catch {
+    // Storage may be unavailable; the slider still works for this session.
+  }
+}
+
+function setGameVolume(value) {
+  gameVolume = clampVolume(value);
+  menuVolumeEl.value = String(gameVolume);
+  if (soundtrackEl) soundtrackEl.volume = gameVolume;
+  persistVolume();
+}
+
+function startSoundtrack() {
+  if (!soundtrackEl || soundtrackStarted || soundtrackStarting) return;
+
+  soundtrackStarting = true;
+  soundtrackEl.volume = gameVolume;
+
+  try {
+    const playback = soundtrackEl.play();
+    if (playback && typeof playback.then === "function") {
+      playback
+        .then(() => {
+          soundtrackStarted = true;
+          soundtrackStarting = false;
+        })
+        .catch(() => {
+          soundtrackStarting = false;
+          // A later click or key press will try again.
+        });
+    } else {
+      soundtrackStarted = true;
+      soundtrackStarting = false;
+    }
+  } catch {
+    soundtrackStarting = false;
+    // Ignore playback failures; the game itself continues.
+  }
+}
+
+function loadLastName() {
+  try {
+    const stored = localStorage.getItem(USERNAME_KEY);
+    if (stored) lastName = stored.trim().slice(0, 24);
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+function persistLastName(name) {
+  try {
+    localStorage.setItem(USERNAME_KEY, name);
+  } catch {
+    // Storage may be unavailable.
+  }
+}
+
+function leaderboardSort(a, b) {
+  return b.score - a.score || a.timeMs - b.timeMs || a.date - b.date;
+}
+
+function loadLeaderboard() {
+  try {
+    const raw = localStorage.getItem(LEADERBOARD_KEY);
+    if (!raw) return [];
+
+    const entries = JSON.parse(raw);
+    if (!Array.isArray(entries)) return [];
+
+    return entries
+      .filter(
+        (entry) =>
+          entry &&
+          typeof entry.name === "string" &&
+          Number.isFinite(entry.score),
+      )
+      .map((entry) => ({
+        name: entry.name.trim().slice(0, 24) || "Anonymous",
+        score: Math.trunc(entry.score),
+        timeMs: Number.isFinite(entry.timeMs)
+          ? Math.max(0, entry.timeMs)
+          : 0,
+        deaths: Number.isFinite(entry.deaths)
+          ? Math.max(0, entry.deaths)
+          : 0,
+        smileys: Number.isFinite(entry.smileys)
+          ? Math.max(0, entry.smileys)
+          : 0,
+        date: Number.isFinite(entry.date) ? entry.date : 0,
+      }))
+      .sort(leaderboardSort)
+      .slice(0, LEADERBOARD_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+function recordLeaderboardScore(name) {
+  const entries = loadLeaderboard();
+
+  entries.push({
+    name: name.trim().slice(0, 24) || "Anonymous",
+    score: Math.trunc(score),
+    timeMs: Math.round(playerTimeMs),
+    deaths: deathCount,
+    smileys: duplicateCount,
+    date: Date.now(),
+  });
+
+  entries.sort(leaderboardSort);
+
+  try {
+    localStorage.setItem(
+      LEADERBOARD_KEY,
+      JSON.stringify(entries.slice(0, LEADERBOARD_LIMIT)),
+    );
+    return true;
+  } catch (error) {
+    console.warn("Smile More: could not save the leaderboard score.", error);
+    return false;
+  }
+}
+
+function renderLeaderboard() {
+  const entries = loadLeaderboard();
+  leaderboardListEl.replaceChildren();
+
+  if (entries.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "leaderboard__empty";
+    empty.textContent = "NO SCORES YET.\nGIVE UP TO RECORD ONE.";
+    leaderboardListEl.appendChild(empty);
+    return;
+  }
+
+  const medals = [
+    {
+      icon: "🥇",
+      label: "Gold medal",
+      className: "leaderboard__place--gold",
+    },
+    {
+      icon: "🥈",
+      label: "Silver medal",
+      className: "leaderboard__place--silver",
+    },
+    {
+      icon: "🥉",
+      label: "Bronze medal",
+      className: "leaderboard__place--bronze",
+    },
+  ];
+
+  const fragment = document.createDocumentFragment();
+
+  entries.forEach((entry, index) => {
+    const row = document.createElement("div");
+    row.className = "leaderboard__row";
+    row.setAttribute("role", "listitem");
+    row.title = `${formatPlayTime(entry.timeMs)} · ${entry.deaths} deaths · ${entry.smileys} smileys`;
+
+    const place = document.createElement("span");
+    const medal = medals[index];
+
+    if (medal) {
+      place.className = `leaderboard__place ${medal.className}`;
+      place.textContent = medal.icon;
+      place.setAttribute("role", "img");
+      place.setAttribute("aria-label", medal.label);
+    } else {
+      place.className = "leaderboard__place";
+      place.textContent = String(index + 1);
+    }
+
+    const name = document.createElement("span");
+    name.className = "leaderboard__name";
+    name.textContent = entry.name;
+    name.title = entry.name;
+
+    const points = document.createElement("span");
+    points.className = "leaderboard__score";
+    points.textContent = String(entry.score);
+
+    row.append(place, name, points);
+    fragment.appendChild(row);
+  });
+
+  leaderboardListEl.appendChild(fragment);
+}
+
+function showLeaderboard() {
+  menuMainEl.hidden = true;
+  menuConfirmEl.hidden = true;
+  menuLeaderboardEl.hidden = false;
+  renderLeaderboard();
+  leaderboardBackEl.focus();
+}
+
+function backFromLeaderboard() {
+  showMenuMain();
+  menuLeaderboardButtonEl.focus();
+}
+
+function showMenuMain() {
+  menuMainEl.hidden = false;
+  menuConfirmEl.hidden = true;
+  menuLeaderboardEl.hidden = true;
+}
+
+function openMenu() {
+  if (loadState !== "ready" || gamePaused) return;
+
+  startSoundtrack();
+  gamePaused = true;
+  menuOpen = true;
+  savedScreenOpen = false;
+
+  stopDragging();
+  hoveredZone = null;
+  hoveredActivityZone = null;
+  updateCursor();
+
+  showMenuMain();
+  menuStatusEl.textContent = "";
+  menuVolumeEl.value = String(gameVolume);
+
+  gameMenuEl.hidden = false;
+  gameMenuEl.setAttribute("aria-hidden", "false");
+  menuToggleEl.setAttribute("aria-expanded", "true");
+  menuContinueEl.focus();
+}
+
+function closeMenu() {
+  if (!menuOpen) return;
+
+  menuOpen = false;
+  gameMenuEl.hidden = true;
+  gameMenuEl.setAttribute("aria-hidden", "true");
+  menuToggleEl.setAttribute("aria-expanded", "false");
+  gamePaused = false;
+  menuToggleEl.focus();
+}
+
+function showGiveUpConfirm() {
+  menuMainEl.hidden = true;
+  menuLeaderboardEl.hidden = true;
+  menuConfirmEl.hidden = false;
+  giveUpNameEl.value = lastName;
+  giveUpScoreEl.textContent = String(Math.trunc(score));
+  giveUpNameEl.focus();
+  giveUpNameEl.select();
+}
+
+function cancelGiveUp() {
+  showMenuMain();
+  menuGiveUpEl.focus();
+}
+
+function saveAndQuit() {
+  if (!saveGame()) {
+    menuStatusEl.textContent = "Could not save in this browser.";
+    return;
+  }
+
+  menuOpen = false;
+  gameMenuEl.hidden = true;
+  gameMenuEl.setAttribute("aria-hidden", "true");
+  menuToggleEl.setAttribute("aria-expanded", "false");
+  menuStatusEl.textContent = "";
+
+  savedScreenOpen = true;
+  savedScreenEl.hidden = false;
+  savedScreenEl.setAttribute("aria-hidden", "false");
+  savedResumeEl.focus();
+}
+
+function resumeFromSaved() {
+  if (!savedScreenOpen) return;
+
+  savedScreenOpen = false;
+  savedScreenEl.hidden = true;
+  savedScreenEl.setAttribute("aria-hidden", "true");
+  gamePaused = false;
+  menuToggleEl.focus();
+}
+
+function buildSaveData() {
+  const now = gameNow();
+
+  return {
+    version: 1,
+    savedAt: Date.now(),
+    playerTimeMs,
+    score,
+    deathCount,
+    duplicateCount,
+    nextCharacterId,
+    selectedCharacterId: selectedCharacter ? selectedCharacter.id : null,
+    needsPanelOpen,
+    devMode,
+    characters: characters.map((character) => ({
+      id: character.id,
+      x: character.x,
+      y: character.y,
+      walking: character.walking,
+      target: character.target
+        ? { x: character.target.x, y: character.target.y }
+        : null,
+      walkFrame: character.walkFrame,
+      walkTime: character.walkTime,
+      needs: { ...character.needs },
+      highStatsMs: character.highStatsMs,
+      dead: character.dead,
+      deathTimer: character.deathTimer,
+      nextDecisionInMs: Math.max(0, character.nextDecisionAt - now),
+      socialCooldownInMs: Math.max(
+        0,
+        character.socialCooldownUntil - now,
+      ),
+    })),
+    zones: ZONES.map((zone) => ({
+      id: zone.id,
+      activity: zone.activity
+        ? {
+            characterId: zone.activity.character.id,
+            elapsedMs: Math.max(0, now - zone.activity.startedAt),
+            mode: zone.activity.mode,
+            need: zone.activity.need,
+            duration: zone.activity.duration,
+            startNeed: zone.activity.startNeed,
+            targetNeed: zone.activity.targetNeed,
+            gainDelay: zone.activity.gainDelay,
+            rate: zone.activity.rate,
+          }
+        : null,
+    })),
+    socialSessions: socialSessions.map((session) => ({
+      participantIds: session.participants.map((character) => character.id),
+      elapsedMs: Math.max(0, now - session.startedAt),
+      gainedMs: session.gainedMs,
+    })),
+  };
+}
+
+function saveGame() {
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(buildSaveData()));
+    persistVolume();
+    return true;
+  } catch (error) {
+    console.error("Smile More: could not save the game.", error);
+    return false;
+  }
+}
+
+function restoreSavedGame() {
+  let data;
+
+  try {
+    data = JSON.parse(localStorage.getItem(SAVE_KEY) || "null");
+  } catch {
+    return false;
+  }
+
+  if (
+    !data ||
+    data.version !== 1 ||
+    !Array.isArray(data.characters) ||
+    data.characters.length === 0
+  ) {
+    return false;
+  }
+
+  playerTimeMs = Math.max(0, Number(data.playerTimeMs) || 0);
+  score = Number.isFinite(data.score) ? data.score : 0;
+  deathCount = Math.max(0, Number(data.deathCount) || 0);
+  duplicateCount = Math.max(0, Number(data.duplicateCount) || 0);
+
+  const now = gameNow();
+  pendingScorePopup = 0;
+  lastScorePopupAt = now;
+  const restoredCharacters = [];
+  const byId = new Map();
+
+  for (const saved of data.characters) {
+    if (!saved || !Number.isFinite(saved.id)) continue;
+
+    const needs = {};
+    for (const need of NEEDS) {
+      const value = saved.needs ? saved.needs[need.id] : undefined;
+      needs[need.id] = Number.isFinite(value) ? value : 0;
+    }
+
+    const character = createCharacter(
+      Number.isFinite(saved.x) ? saved.x : HOME_FEET.x,
+      Number.isFinite(saved.y) ? saved.y : HOME_FEET.y,
+      needs,
+    );
+
+    character.id = saved.id;
+    character.walking = !!saved.walking && !!saved.target;
+    character.target = saved.target
+      ? { x: Number(saved.target.x) || 0, y: Number(saved.target.y) || 0 }
+      : null;
+    character.nextDecisionAt =
+      now + Math.max(0, Number(saved.nextDecisionInMs) || 0);
+    character.walkFrame = Number(saved.walkFrame) || 0;
+    character.walkTime = Number(saved.walkTime) || 0;
+    character.highStatsMs = Number(saved.highStatsMs) || 0;
+    character.dead = !!saved.dead;
+    character.deathTimer = Number(saved.deathTimer) || 0;
+    character.socialCooldownUntil =
+      now + Math.max(0, Number(saved.socialCooldownInMs) || 0);
+
+    restoredCharacters.push(character);
+    byId.set(character.id, character);
+  }
+
+  if (restoredCharacters.length === 0) {
+    playerTimeMs = 0;
+    score = 0;
+    deathCount = 0;
+    duplicateCount = 0;
+    return false;
+  }
+
+  characters.length = 0;
+  socialSessions.length = 0;
+
+  for (const zone of ZONES) {
+    zone.activity = null;
+    zone.occupant = null;
+  }
+
+  characters.push(...restoredCharacters);
+  nextCharacterId = Math.max(
+    Number(data.nextCharacterId) || 1,
+    ...characters.map((character) => character.id + 1),
+  );
+
+  for (const savedZone of Array.isArray(data.zones) ? data.zones : []) {
+    if (!savedZone || !savedZone.activity) continue;
+
+    const zone = ZONES.find((entry) => entry.id === savedZone.id);
+    const character = byId.get(savedZone.activity.characterId);
+
+    if (!zone || !character || character.dead) continue;
+
+    zone.occupant = character;
+    character.activity = zone;
+    character.walking = false;
+    character.target = null;
+    zone.activity = {
+      character,
+      startedAt:
+        now - Math.max(0, Number(savedZone.activity.elapsedMs) || 0),
+      mode: savedZone.activity.mode,
+      need: savedZone.activity.need,
+      duration: Number(savedZone.activity.duration) || 0,
+      startNeed: Number(savedZone.activity.startNeed) || 0,
+      targetNeed: Number(savedZone.activity.targetNeed) || 0,
+      gainDelay: savedZone.activity.gainDelay,
+      rate: Number(savedZone.activity.rate) || 0,
+    };
+  }
+
+  for (const savedSession of Array.isArray(data.socialSessions)
+    ? data.socialSessions
+    : []) {
+    const participantIds =
+      savedSession && Array.isArray(savedSession.participantIds)
+        ? savedSession.participantIds
+        : [];
+    const participants = participantIds
+      .map((id) => byId.get(id))
+      .filter(Boolean);
+
+    if (
+      participants.length === 0 ||
+      participants.some(
+        (character) =>
+          character.dead || character.activity || character.socialSession,
+      )
+    ) {
+      continue;
+    }
+
+    const session = {
+      participants,
+      startedAt:
+        now - Math.max(0, Number(savedSession.elapsedMs) || 0),
+      gainedMs: Math.max(0, Number(savedSession.gainedMs) || 0),
+    };
+
+    socialSessions.push(session);
+
+    for (const participant of participants) {
+      participant.socialSession = session;
+      participant.walking = false;
+      participant.target = null;
+    }
+  }
+
+  selectedCharacter =
+    byId.get(data.selectedCharacterId) ||
+    characters.find((character) => !character.dead) ||
+    characters[0];
+
+  dragging = false;
+  draggedCharacter = null;
+  grabOffset = { x: 0, y: 0 };
+  hoveredZone = null;
+  hoveredActivityZone = null;
+  activityGrabZone = null;
+  activityGrabScreen = { x: 0, y: 0 };
+  pressStartedOnCharacter = false;
+  pressMoved = false;
+  tapWillClosePanel = false;
+  draggedFromActivity = false;
+
+  setNeedsPanel(!!data.needsPanelOpen);
+  setDevMode(!!data.devMode);
+  updateNeedsPanel();
+  updateScoreHud();
+  return true;
+}
+
+function resetGameState() {
+  playerTimeMs = 0;
+  score = 0;
+  deathCount = 0;
+  duplicateCount = 0;
+  pendingScorePopup = 0;
+  lastScorePopupAt = 0;
+  lastDevUpdate = 0;
+  nextCharacterId = 1;
+
+  characters.length = 0;
+  socialSessions.length = 0;
+
+  for (const zone of ZONES) {
+    zone.activity = null;
+    zone.occupant = null;
+  }
+
+  const character = createCharacter(HOME_FEET.x, HOME_FEET.y);
+  character.nextDecisionAt = gameNow() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+  characters.push(character);
+  selectedCharacter = character;
+
+  dragging = false;
+  draggedCharacter = null;
+  grabOffset = { x: 0, y: 0 };
+  hoveredZone = null;
+  hoveredActivityZone = null;
+  activityGrabZone = null;
+  activityGrabScreen = { x: 0, y: 0 };
+  pressStartedOnCharacter = false;
+  pressMoved = false;
+  tapWillClosePanel = false;
+  draggedFromActivity = false;
+
+  setNeedsPanel(false);
+  setDevMode(false);
+  buildNeedsPanel();
+  updateScoreHud();
+  scorePopupsEl.replaceChildren();
+  cursor("default");
+}
+
+function giveUp() {
+  const name = giveUpNameEl.value.trim().slice(0, 24) || "Anonymous";
+  lastName = name;
+  persistLastName(name);
+  recordLeaderboardScore(name);
+
+  try {
+    localStorage.removeItem(SAVE_KEY);
+  } catch {
+    // Nothing to clear if storage is unavailable.
+  }
+
+  resetGameState();
+
+  menuOpen = false;
+  gameMenuEl.hidden = true;
+  gameMenuEl.setAttribute("aria-hidden", "true");
+  menuToggleEl.setAttribute("aria-expanded", "false");
+  savedScreenOpen = false;
+  savedScreenEl.hidden = true;
+  savedScreenEl.setAttribute("aria-hidden", "true");
+  gamePaused = false;
+  showMenuMain();
+  menuStatusEl.textContent = "";
+  menuToggleEl.focus();
+}
+
 // --- Activities --------------------------------------------------------
 
 function activityConfigFor(character, zone) {
@@ -1159,7 +2004,7 @@ function startActivity(character, zone) {
   character.activity = zone;
   zone.activity = {
     character,
-    startedAt: millis(),
+    startedAt: gameNow(),
     ...config,
   };
 
@@ -1181,7 +2026,7 @@ function updateActivities() {
     if (!activity) continue;
 
     const character = activity.character;
-    const elapsed = millis() - activity.startedAt;
+    const elapsed = gameNow() - activity.startedAt;
 
     if (activity.mode === "continuous") {
       character.needs[activity.need] = Math.min(
@@ -1227,13 +2072,16 @@ function completeActivity(zone) {
   zone.occupant = null;
   character.activity = null;
 
-  character.x = HOME_FEET.x;
-  character.y = HOME_FEET.y;
-  character.walking = false;
-  character.target = null;
+  const exit = activityExitPoint(zone);
+  const destination = activityReturnPoint(zone);
+
+  character.x = exit.x;
+  character.y = exit.y;
+  character.walking = true;
+  character.target = destination;
   character.walkFrame = 0;
   character.walkTime = 0;
-  character.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+  character.nextDecisionAt = gameNow() + random(IDLE_MIN_MS, IDLE_MAX_MS);
 
   if (hoveredActivityZone === zone) hoveredActivityZone = null;
   if (selectedCharacter === character) updateNeedsPanel();
@@ -1260,7 +2108,7 @@ function drawActivityOverlays() {
     const use = zone.use;
     if (!use.image) continue;
 
-    const elapsed = millis() - activity.startedAt;
+    const elapsed = gameNow() - activity.startedAt;
     const frame =
       use.frames > 1 ? Math.floor(elapsed / USE_FRAME_MS) % use.frames : 0;
 
@@ -1294,7 +2142,7 @@ function drawActivityTimers() {
       const progress =
         activity.duration <= 0
           ? 1
-          : clamp01((millis() - activity.startedAt) / activity.duration);
+          : clamp01((gameNow() - activity.startedAt) / activity.duration);
       fill = 1 - progress;
     }
 
@@ -1452,6 +2300,10 @@ function updateDeath(dtMs) {
 function killCharacter(character) {
   if (!character || character.dead) return;
 
+  deathCount += 1;
+  score -= 1000;
+  showScorePopup("-1000", true);
+
   if (character.socialSession) {
     endSocialSession(character.socialSession);
   }
@@ -1488,6 +2340,8 @@ function killCharacter(character) {
   character.walkTime = 0;
   character.activity = null;
 
+  updateScoreHud();
+
   if (character === selectedCharacter) updateNeedsPanel();
 }
 
@@ -1511,7 +2365,7 @@ function updateSocial(dtMs) {
 
     const elapsed = Math.min(
       SOCIAL_TALK_MS,
-      millis() - session.startedAt,
+      gameNow() - session.startedAt,
     );
     const delta = elapsed - session.gainedMs;
 
@@ -1545,7 +2399,7 @@ function canStartSocial(character) {
     !character.activity &&
     character !== draggedCharacter &&
     !character.socialSession &&
-    millis() >= character.socialCooldownUntil
+    gameNow() >= character.socialCooldownUntil
   );
 }
 
@@ -1596,7 +2450,7 @@ function startSocialSessions() {
 function startSocialSession(participants) {
   const session = {
     participants,
-    startedAt: millis(),
+    startedAt: gameNow(),
     gainedMs: 0,
   };
 
@@ -1607,7 +2461,7 @@ function startSocialSession(participants) {
     character.walking = false;
     character.target = null;
     character.nextDecisionAt =
-      millis() + SOCIAL_TALK_MS + SOCIAL_COOLDOWN_MS;
+      gameNow() + SOCIAL_TALK_MS + SOCIAL_COOLDOWN_MS;
   }
 }
 
@@ -1620,8 +2474,8 @@ function endSocialSession(session) {
     if (character.socialSession === session) {
       character.socialSession = null;
     }
-    character.socialCooldownUntil = millis() + SOCIAL_COOLDOWN_MS;
-    character.nextDecisionAt = millis() + random(600, 1400);
+    character.socialCooldownUntil = gameNow() + SOCIAL_COOLDOWN_MS;
+    character.nextDecisionAt = gameNow() + random(600, 1400);
   }
 
   if (selectedCharacter) updateNeedsPanel();
@@ -1631,7 +2485,7 @@ function drawSocialBubbles() {
   if (!socializingImg) return;
 
   for (const session of socialSessions) {
-    const elapsed = millis() - session.startedAt;
+    const elapsed = gameNow() - session.startedAt;
     const participants = session.participants;
     const speaker =
       participants[
@@ -1746,8 +2600,10 @@ function duplicateCharacter(parent) {
   const y = parent.y;
 
   const clone = createCharacter(x, y, createCloneNeeds());
-  clone.nextDecisionAt = millis() + random(IDLE_MIN_MS, IDLE_MAX_MS);
+  clone.nextDecisionAt = gameNow() + random(IDLE_MIN_MS, IDLE_MAX_MS);
   characters.push(clone);
+  duplicateCount += 1;
+  updateScoreHud();
 }
 
 // --- Zone hover and drawing -------------------------------------------
@@ -1869,7 +2725,7 @@ function updateHoverState() {
 }
 
 function drawZoneHighlight(zone) {
-  const pulse = 0.5 + 0.5 * Math.sin(millis() / 170);
+  const pulse = 0.5 + 0.5 * Math.sin(gameNow() / 170);
 
   push();
   noFill();
@@ -1901,7 +2757,14 @@ function pointerInScene() {
 }
 
 function mousePressed() {
-  if (loadState !== "ready" || dragging || activityGrabZone) return true;
+  if (
+    gamePaused ||
+    loadState !== "ready" ||
+    dragging ||
+    activityGrabZone
+  ) {
+    return true;
+  }
 
   const pointer = pointerInScene();
   const character = characterAt(pointer.x, pointer.y);
@@ -1953,6 +2816,8 @@ function mousePressed() {
 }
 
 function mouseDragged() {
+  if (gamePaused) return true;
+
   if (activityGrabZone) {
     const moved = Math.hypot(
       mouseX - activityGrabScreen.x,
@@ -2039,6 +2904,8 @@ function mouseDragged() {
 }
 
 function mouseReleased() {
+  if (gamePaused) return true;
+
   if (activityGrabZone) {
     const zone = activityGrabZone;
     activityGrabZone = null;
@@ -2076,7 +2943,7 @@ function mouseReleased() {
   updateCursor();
 
   if (wasTap) {
-    character.nextDecisionAt = millis() + random(600, 1400);
+    character.nextDecisionAt = gameNow() + random(600, 1400);
 
     if (tapWillClosePanel) {
       setNeedsPanel(false);
@@ -2096,7 +2963,7 @@ function mouseReleased() {
     return false;
   }
 
-  character.nextDecisionAt = millis() + random(600, 1400);
+  character.nextDecisionAt = gameNow() + random(600, 1400);
   tapWillClosePanel = false;
   return false;
 }
